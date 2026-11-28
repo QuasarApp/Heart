@@ -1,17 +1,17 @@
 <map id="src/public/streammultiversion.h" name="src/public/streammultiversion.h">
-<area shape="rect" id="Node000001" title=" " alt="" coords="265,5,492,33"/>
-<area shape="rect" id="Node000002" href="$streambase_8h.html" title=" " alt="" coords="324,81,434,109"/>
-<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="380,31,381,67,377,64,377,36"/>
+<area shape="rect" id="Node000001" title=" " alt="" coords="278,5,506,33"/>
+<area shape="rect" id="Node000002" href="$streambase_8h.html" title=" " alt="" coords="337,81,447,109"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="394,31,394,67,390,64,391,36"/>
 <area shape="rect" id="Node000003" title=" " alt="" coords="5,157,102,184"/>
-<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="324,111,117,158,116,152,323,106"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="337,111,117,158,116,153,336,106"/>
 <area shape="rect" id="Node000004" title=" " alt="" coords="126,157,235,184"/>
-<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="346,109,231,153,229,148,341,110"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="357,109,233,154,232,149,352,110"/>
 <area shape="rect" id="Node000005" title=" " alt="" coords="260,157,365,184"/>
-<area shape="poly" id="edge4_Node000002_Node000005" title=" " alt="" coords="369,108,335,147,333,143,364,110"/>
-<area shape="rect" id="Node000006" title=" " alt="" coords="388,157,503,184"/>
-<area shape="poly" id="edge5_Node000002_Node000006" title=" " alt="" coords="392,107,426,146,421,144,390,112"/>
-<area shape="rect" id="Node000007" title=" " alt="" coords="527,157,660,184"/>
-<area shape="poly" id="edge6_Node000002_Node000007" title=" " alt="" coords="418,107,543,151,538,151,417,112"/>
-<area shape="rect" id="Node000008" title=" " alt="" coords="684,157,775,184"/>
-<area shape="poly" id="edge7_Node000002_Node000008" title=" " alt="" coords="435,105,671,155,666,156,434,110"/>
+<area shape="poly" id="edge4_Node000002_Node000005" title=" " alt="" coords="380,108,339,148,336,144,375,110"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="388,157,556,184"/>
+<area shape="poly" id="edge5_Node000002_Node000006" title=" " alt="" coords="407,107,449,146,444,145,406,112"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="580,157,695,184"/>
+<area shape="poly" id="edge6_Node000002_Node000007" title=" " alt="" coords="436,107,582,152,577,152,436,112"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="718,157,810,184"/>
+<area shape="poly" id="edge7_Node000002_Node000008" title=" " alt="" coords="448,104,706,155,700,156,448,109"/>
 </map>
