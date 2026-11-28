@@ -6,7 +6,6 @@
 */
 
 #include "setsinglevalue.h"
-#include "params.h"
 #include <QSqlError>
 #include <QSqlQuery>
 

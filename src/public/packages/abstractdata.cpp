@@ -8,7 +8,6 @@
 #include "abstractdata.h"
 #include <QDataStream>
 #include <QMap>
-#include <quasarapp.h>
 #include <QCryptographicHash>
 #include <qaglobalutils.h>
 

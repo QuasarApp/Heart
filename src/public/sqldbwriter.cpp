@@ -12,7 +12,6 @@
 #include <QSqlQuery>
 #include <QDebug>
 #include <QSqlError>
-#include <quasarapp.h>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QHash>

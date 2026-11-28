@@ -6,7 +6,7 @@
 */
 
 #include "softdelete.h"
-#include <quasarapp.h>
+#include <qdebug.h>
 
 QH::SoftDelete::SoftDelete() = default;
 

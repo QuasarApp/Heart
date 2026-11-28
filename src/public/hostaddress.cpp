@@ -8,7 +8,6 @@
 
 #include "hostaddress.h"
 #include <QDataStream>
-#include <quasarapp.h>
 namespace QH {
 
 HostAddress::HostAddress() {

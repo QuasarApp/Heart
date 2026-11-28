@@ -8,7 +8,7 @@
 #ifndef DISTVERSION_H
 #define DISTVERSION_H
 
-#include "humanreadableobject.h"
+#include "Utils/humanreadableobject.h"
 #include <QHash>
 #include <streambase.h>
 

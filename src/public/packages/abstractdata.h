@@ -8,7 +8,6 @@
 #ifndef ABSTRACTDATA_H
 #define ABSTRACTDATA_H
 #include "distversion.h"
-#include "humanreadableobject.h"
 #include "package.h"
 #include <QSharedPointer>
 #include <streambase.h>

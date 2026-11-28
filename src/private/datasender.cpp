@@ -8,8 +8,8 @@
 
 #include "datasender.h"
 #include <QAbstractSocket>
-#include <quasarapp.h>
 #include <QThread>
+#include <qdebug.h>
 
 namespace QH {
 

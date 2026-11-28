@@ -11,7 +11,6 @@
 #include <QMetaMethod>
 #include <QThread>
 #include <dbobject.h>
-#include <quasarapp.h>
 
 namespace QH {
 

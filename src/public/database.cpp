@@ -9,7 +9,6 @@
 #include "sqldbwriter.h"
 #include "asyncsqldbwriter.h"
 
-#include <quasarapp.h>
 #include <QCoreApplication>
 #include <deleteobject.h>
 #include <QSet>

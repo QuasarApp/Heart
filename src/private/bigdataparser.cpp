@@ -12,7 +12,6 @@
 #include <bigdatarequest.h>
 #include <abstractnode.h>
 #include <cmath>
-#include <params.h>
 #include <bigdatawrapper.h>
 
 #define TIMEOUT_INTERVAL 30000

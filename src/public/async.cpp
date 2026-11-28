@@ -12,7 +12,6 @@
 #include <QDateTime>
 #include <QThread>
 #include <QDebug>
-#include <quasarapp.h>
 #include <thread>
 #include <chrono>
 #include <qaglobalutils.h>

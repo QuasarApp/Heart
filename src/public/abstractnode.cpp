@@ -12,7 +12,6 @@
 #include <QHostInfo>
 
 #include <badrequest.h>
-#include <quasarapp.h>
 #include <QTcpServer>
 
 #ifdef USE_HEART_SSL

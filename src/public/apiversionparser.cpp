@@ -11,8 +11,6 @@
 
 #include <apiversion.h>
 #include <versionisreceived.h>
-#include <quasarapp.h>
-#include <versionisreceived.h>
 #include <abstractnode.h>
 #include <qaglobalutils.h>
 #include <apiversion.h>

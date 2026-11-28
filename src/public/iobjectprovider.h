@@ -11,7 +11,6 @@
 
 #include <QSharedPointer>
 #include <dbobject.h>
-#include <quasarapp.h>
 
 namespace QH {
 namespace PKG {
