@@ -47,6 +47,7 @@ endif()
 # Add sub directories
 find_package(Qt6 COMPONENTS Core Network Sql Concurrent REQUIRED)
 
+option(QA_TESTS OFF)
 add_subdirectory(submodules/QuasarAppLib)
 add_subdirectory(submodules/crc)
 add_subdirectory(submodules/constexpr-xxh3)
