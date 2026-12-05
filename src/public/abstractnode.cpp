@@ -39,6 +39,7 @@
 #include <versionisreceived.h>
 #include <taskscheduler.h>
 #include <qaglobalutils.h>
+#include <Params/params.h>
 #include <bigdatawrapper.h>
 #include <bigdataparser.h>
 #include <abstractnodeparser.h>
