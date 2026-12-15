@@ -34,7 +34,6 @@ if (HEART_SSL)
     add_definitions(-DUSE_HEART_SSL)
 endif()
 
-# configure_file_in(${CMAKE_CURRENT_SOURCE_DIR}/heart_global.h.in ${CMAKE_CURRENT_SOURCE_DIR}/heart_global.h @ONLY)
 configure_file_in(${PROJECT_NAME} "${CMAKE_CURRENT_SOURCE_DIR}/heart_global.cpp")
 
 file(GLOB SOURCE_CPP
