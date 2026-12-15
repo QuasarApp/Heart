@@ -30,12 +30,12 @@ if (HEART_VALIDATE_PACKS)
     add_definitions(-DHEART_VALIDATE_PACKS)
 endif()
 
-set(SLL_DEFINE "WITHOUT_SSL")
 if (HEART_SSL)
-    set(SLL_DEFINE "USE_HEART_SSL")
+    add_definitions(-DUSE_HEART_SSL)
 endif()
 
-configure_file(${CMAKE_CURRENT_SOURCE_DIR}/heart_global.h.in ${CMAKE_CURRENT_SOURCE_DIR}/heart_global.h @ONLY)
+# configure_file_in(${CMAKE_CURRENT_SOURCE_DIR}/heart_global.h.in ${CMAKE_CURRENT_SOURCE_DIR}/heart_global.h @ONLY)
+configure_file_in(${PROJECT_NAME} "${CMAKE_CURRENT_SOURCE_DIR}/heart_global.cpp")
 
 file(GLOB SOURCE_CPP
     "*.cpp" "*.h" "*.qrc"

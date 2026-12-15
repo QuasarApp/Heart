@@ -10,9 +10,10 @@
 
 #include <QtCore/qglobal.h>
 
-#define @SLL_DEFINE@
+const char * HEART_version();
 
-#define HEART_VERSION "@HEART_VERSION@"
+#define HEART_VERSION HEART_version();
+
 #if defined(HEART_LIBRARY)
 #  define HEARTSHARED_EXPORT Q_DECL_EXPORT
 #else

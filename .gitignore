@@ -62,7 +62,7 @@ docs/api/
 docs/res/
 docs/index.md
 site/
-src/heart_global.h
+src/heart_global.cpp
 doxygen.conf
 # git 
 *.orig
