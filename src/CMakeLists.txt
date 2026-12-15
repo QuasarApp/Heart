@@ -30,10 +30,6 @@ if (HEART_VALIDATE_PACKS)
     add_definitions(-DHEART_VALIDATE_PACKS)
 endif()
 
-if (HEART_SSL)
-    add_definitions(-DUSE_HEART_SSL)
-endif()
-
 configure_file_in(${PROJECT_NAME} "${CMAKE_CURRENT_SOURCE_DIR}/heart_global.cpp")
 
 file(GLOB SOURCE_CPP
@@ -53,6 +49,15 @@ add_library(${PROJECT_NAME} ${SOURCE_CPP})
 target_link_libraries(${PROJECT_NAME} PUBLIC Qt::Core Qt::Network Qt::Sql Qt::Concurrent QuasarApp crc xxh3)
 if (HEART_SSL)
     target_link_libraries(${PROJECT_NAME} PUBLIC easyssl)
+    # USE_HEART_SSL changes the layout of the public AbstractNode class (the
+    # define guards its data members and virtual methods), so it must be a
+    # PUBLIC interface definition of the target: every consumer that includes
+    # abstractnode.h - HeartTests and the downstream Games/Ecliptica projects -
+    # has to compile the header with the same define. A directory scoped
+    # add_definitions() would define it for libHeart only, and the mismatching
+    # sizeof(QH::AbstractNode) / vtable layout is an ODR violation that
+    # corrupts the heap and hangs the node tests.
+    target_compile_definitions(${PROJECT_NAME} PUBLIC USE_HEART_SSL)
 endif()
 
 target_include_directories(${PROJECT_NAME} PUBLIC ${PUBLIC_INCLUDE_DIR})
