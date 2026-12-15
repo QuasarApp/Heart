@@ -1,7 +1,9 @@
 <map id="src/public/abstracterrorcodes.h" name="src/public/abstracterrorcodes.h">
 <area shape="rect" id="Node000001" title=" " alt="" coords="5,5,227,33"/>
 <area shape="rect" id="Node000002" title=" " alt="" coords="24,81,93,109"/>
-<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="108,32,80,71,76,67,103,35"/>
-<area shape="rect" id="Node000003" title=" " alt="" coords="118,81,232,109"/>
-<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="128,31,157,69,152,69,125,36"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="104,36,80,70,76,67,107,31"/>
+<area shape="rect" id="Node000003" href="$heart__global_8h.html" title=" " alt="" coords="118,81,232,109"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="127,31,157,68,152,69,126,36"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="110,157,240,184"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="176,107,177,142,172,140,173,111"/>
 </map>

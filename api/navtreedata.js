@@ -70,8 +70,8 @@ var NAVTREEINDEX =
 "classQH_1_1PKG_1_1DBObject.html#acef74cca1d55e7258b18a3e701f2bc0e",
 "classQH_1_1Package.html#a63692c530fcabf6a1a383d0dc34455aa",
 "classQH_1_1WorkState.html#ad52d2640be8c7f04a96078847116a843",
-"itoken_8cpp_source.html",
-"workstate_8cpp.html"
+"isqldb_8cpp.html",
+"universaldata_8h_source.html"
 ];
 
 const SYNCONMSG = 'click to disable panel synchronization';

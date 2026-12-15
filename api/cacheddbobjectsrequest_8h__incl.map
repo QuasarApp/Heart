@@ -1,7 +1,9 @@
 <map id="src/public/packages/cacheddbobjectsrequest.h" name="src/public/packages/cacheddbobjectsrequest.h">
 <area shape="rect" id="Node000001" title=" " alt="" coords="5,5,201,50"/>
 <area shape="rect" id="Node000002" title=" " alt="" coords="11,98,80,126"/>
-<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="90,49,66,87,62,83,86,52"/>
-<area shape="rect" id="Node000003" title=" " alt="" coords="104,98,219,126"/>
-<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="120,48,146,85,141,85,117,53"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="87,53,66,86,61,84,89,48"/>
+<area shape="rect" id="Node000003" href="$heart__global_8h.html" title=" " alt="" coords="104,98,219,126"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="119,48,146,85,141,85,118,53"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="96,174,227,201"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="163,124,164,159,159,157,160,128"/>
 </map>

@@ -1,4 +1,4 @@
 var searchData=
 [
-  ['notsupport_5ferror_0',['NOTSUPPORT_ERROR',['../abstractnode_8h.html#a5bba11395e7b6681f7e883c7533c2cc9',1,'abstractnode.h']]]
+  ['magic_0',['MAGIC',['../multiversiondata_8cpp.html#a94630370ae389fb1189282fa0742f310',1,'multiversiondata.cpp']]]
 ];

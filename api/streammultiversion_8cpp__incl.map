@@ -1,20 +1,22 @@
 <map id="src/public/streammultiversion.cpp" name="src/public/streammultiversion.cpp">
 <area shape="rect" id="Node000001" title=" " alt="" coords="127,5,369,33"/>
 <area shape="rect" id="Node000002" href="$streammultiversion_8h.html" title=" " alt="" coords="199,81,361,109"/>
-<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="255,31,271,67,266,66,253,36"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="254,31,271,67,266,67,253,36"/>
 <area shape="rect" id="Node000005" title=" " alt="" coords="5,232,115,260"/>
-<area shape="poly" id="edge9_Node000001_Node000005" title=" " alt="" coords="236,32,190,83,129,157,80,221,76,218,124,154,186,79,232,35"/>
+<area shape="poly" id="edge10_Node000001_Node000005" title=" " alt="" coords="233,36,190,83,129,157,80,221,76,218,124,154,186,79,236,31"/>
 <area shape="rect" id="Node000003" href="$streambase_8h.html" title=" " alt="" coords="257,157,367,184"/>
 <area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="287,107,303,143,298,142,285,112"/>
 <area shape="rect" id="Node000004" title=" " alt="" coords="138,232,235,260"/>
 <area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="292,184,223,227,220,222,287,186"/>
-<area shape="poly" id="edge4_Node000003_Node000005" title=" " alt="" coords="268,187,120,230,119,225,266,182"/>
+<area shape="poly" id="edge4_Node000003_Node000005" title=" " alt="" coords="266,187,121,230,119,225,268,182"/>
 <area shape="rect" id="Node000006" title=" " alt="" coords="259,232,365,260"/>
 <area shape="poly" id="edge5_Node000003_Node000006" title=" " alt="" coords="314,183,314,218,310,215,310,187"/>
 <area shape="rect" id="Node000007" title=" " alt="" coords="388,232,556,260"/>
-<area shape="poly" id="edge6_Node000003_Node000007" title=" " alt="" coords="341,182,432,226,427,226,340,187"/>
-<area shape="rect" id="Node000008" title=" " alt="" coords="580,232,694,260"/>
+<area shape="poly" id="edge6_Node000003_Node000007" title=" " alt="" coords="341,182,432,225,427,226,340,188"/>
+<area shape="rect" id="Node000008" href="$heart__global_8h.html" title=" " alt="" coords="580,232,694,260"/>
 <area shape="poly" id="edge7_Node000003_Node000008" title=" " alt="" coords="368,182,568,228,563,229,367,187"/>
-<area shape="rect" id="Node000009" title=" " alt="" coords="718,232,810,260"/>
-<area shape="poly" id="edge8_Node000003_Node000009" title=" " alt="" coords="368,177,516,198,705,232,700,232,515,203,368,182"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="718,232,810,260"/>
+<area shape="poly" id="edge9_Node000003_Node000010" title=" " alt="" coords="368,177,516,198,705,231,700,232,515,203,368,182"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="572,308,702,336"/>
+<area shape="poly" id="edge8_Node000008_Node000009" title=" " alt="" coords="639,259,639,294,635,291,635,262"/>
 </map>

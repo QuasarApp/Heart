@@ -1,7 +1,9 @@
 <map id="src/public/abstracttask.h" name="src/public/abstracttask.h">
 <area shape="rect" id="Node000001" title=" " alt="" coords="47,5,227,33"/>
 <area shape="rect" id="Node000002" title=" " alt="" coords="5,81,128,109"/>
-<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="127,32,91,72,88,68,122,35"/>
-<area shape="rect" id="Node000003" title=" " alt="" coords="152,81,266,109"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="123,36,91,72,87,68,126,31"/>
+<area shape="rect" id="Node000003" href="$heart__global_8h.html" title=" " alt="" coords="152,81,266,109"/>
 <area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="151,31,189,70,183,70,149,36"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="144,157,274,184"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="211,107,211,142,207,140,207,111"/>
 </map>

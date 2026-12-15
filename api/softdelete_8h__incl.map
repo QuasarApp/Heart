@@ -1,5 +1,7 @@
 <map id="src/public/softdelete.h" name="src/public/softdelete.h">
 <area shape="rect" id="Node000001" title=" " alt="" coords="5,5,170,33"/>
-<area shape="rect" id="Node000002" title=" " alt="" coords="30,81,145,109"/>
-<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="89,32,90,66,85,64,86,36"/>
+<area shape="rect" id="Node000002" href="$heart__global_8h.html" title=" " alt="" coords="30,81,145,109"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="88,31,90,66,85,65,87,36"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="22,157,153,184"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="89,107,90,142,85,140,86,111"/>
 </map>

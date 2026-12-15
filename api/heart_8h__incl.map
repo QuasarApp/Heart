@@ -1,5 +1,7 @@
 <map id="src/heart.h" name="src/heart.h">
-<area shape="rect" id="Node000001" title=" " alt="" coords="17,5,108,33"/>
-<area shape="rect" id="Node000002" title=" " alt="" coords="5,81,120,109"/>
-<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="64,31,65,66,60,65,61,36"/>
+<area shape="rect" id="Node000001" title=" " alt="" coords="25,5,116,33"/>
+<area shape="rect" id="Node000002" href="$heart__global_8h.html" title=" " alt="" coords="13,81,128,109"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="71,31,73,66,68,65,70,36"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,157,136,184"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="72,107,73,142,68,140,69,111"/>
 </map>

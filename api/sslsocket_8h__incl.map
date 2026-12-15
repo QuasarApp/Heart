@@ -1,5 +1,7 @@
 <map id="src/private/sslsocket.h" name="src/private/sslsocket.h">
 <area shape="rect" id="Node000001" title=" " alt="" coords="5,5,172,33"/>
-<area shape="rect" id="Node000002" title=" " alt="" coords="31,81,146,109"/>
-<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="90,32,91,66,86,64,87,36"/>
+<area shape="rect" id="Node000002" href="$heart__global_8h.html" title=" " alt="" coords="31,81,146,109"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="89,31,91,66,86,65,88,36"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="23,157,154,184"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="90,107,91,142,86,140,87,111"/>
 </map>

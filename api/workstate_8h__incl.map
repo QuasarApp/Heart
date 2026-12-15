@@ -1,15 +1,17 @@
 <map id="src/public/workstate.h" name="src/public/workstate.h">
-<area shape="rect" id="Node000001" title=" " alt="" coords="171,5,335,33"/>
-<area shape="rect" id="Node000002" href="$hostaddress_8h.html" title=" " alt="" coords="144,81,256,109"/>
-<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="245,32,220,70,216,67,242,35"/>
-<area shape="rect" id="Node000007" title=" " alt="" coords="281,81,335,109"/>
-<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="264,31,292,68,286,68,262,36"/>
-<area shape="rect" id="Node000003" title=" " alt="" coords="5,157,120,184"/>
-<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="174,111,102,151,99,147,177,107"/>
-<area shape="rect" id="Node000004" title=" " alt="" coords="143,157,256,184"/>
-<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="201,107,202,142,197,140,198,111"/>
-<area shape="rect" id="Node000005" href="$config_8h.html" title=" " alt="" coords="281,157,353,184"/>
-<area shape="poly" id="edge4_Node000002_Node000005" title=" " alt="" coords="221,107,287,148,281,149,220,112"/>
-<area shape="rect" id="Node000006" title=" " alt="" coords="255,232,379,260"/>
-<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="319,183,319,218,315,215,315,187"/>
+<area shape="rect" id="Node000001" title=" " alt="" coords="179,5,343,33"/>
+<area shape="rect" id="Node000002" href="$hostaddress_8h.html" title=" " alt="" coords="152,81,264,109"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="253,32,228,70,224,67,250,35"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="289,81,343,109"/>
+<area shape="poly" id="edge7_Node000001_Node000008" title=" " alt="" coords="272,31,300,69,294,68,270,36"/>
+<area shape="rect" id="Node000003" href="$heart__global_8h.html" title=" " alt="" coords="13,157,128,184"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="182,111,110,151,107,147,185,107"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="151,157,264,184"/>
+<area shape="poly" id="edge4_Node000002_Node000005" title=" " alt="" coords="209,107,210,142,205,140,206,111"/>
+<area shape="rect" id="Node000006" href="$config_8h.html" title=" " alt="" coords="289,157,361,184"/>
+<area shape="poly" id="edge5_Node000002_Node000006" title=" " alt="" coords="229,107,295,148,289,149,228,112"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,232,136,260"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="72,183,73,217,68,216,69,187"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="263,232,387,260"/>
+<area shape="poly" id="edge6_Node000006_Node000007" title=" " alt="" coords="327,183,327,218,323,215,323,187"/>
 </map>
