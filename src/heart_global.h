@@ -10,14 +10,13 @@
 
 #include <QtCore/qglobal.h>
 
-const char * HEART_version();
-
-#define HEART_VERSION HEART_version();
-
 #if defined(HEART_LIBRARY)
 #  define HEARTSHARED_EXPORT Q_DECL_EXPORT
 #else
 #  define HEARTSHARED_EXPORT Q_DECL_IMPORT
 #endif
+
+HEARTSHARED_EXPORT const char* HEART_version();
+#define HEART_VERSION HEART_version()
 
 #endif // HEART_GLOBAL_H
