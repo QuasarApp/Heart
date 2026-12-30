@@ -1,0 +1,152 @@
+/*
+ * Copyright (C) 2018-2027 QuasarApp.
+ * Distributed under the lgplv3 software license, see the accompanying
+ * Everyone is permitted to copy and distribute verbatim copies
+ * of this license document, but changing it is not allowed.
+ */
+
+#ifndef GAMEPACKET_H
+#define GAMEPACKET_H
+
+#include "heart_global.h"
+
+#include <QByteArray>
+#include <QMetaType>
+#include <QVector>
+#include <QtGlobal>
+
+namespace QH {
+
+/**
+ * @brief The GameChannel enum — the §3.4.3 channel semantics, frozen with
+ *        the protocol v1 framing (docs/implementation-plans/03-04-01):
+ *        the channel byte is at offset 3 of the datagram.
+ */
+enum class GameChannel : quint8 {
+    Snapshot = 0, //!< unreliable, in-order, latest-wins
+    Input    = 1, //!< unreliable-ordered per session, held-state
+    Meta     = 2, //!< reliable (ack + ≤3 retransmits @50 ms), in-order
+    Chat     = 3  //!< best-effort ordered
+};
+
+/**
+ * @brief The GamePacket class is the §3.4.1 UDP game-channel framing
+ *        (issue #272, milestone M2, docs/implementation-plans/04-05):
+ *
+ * @code
+ * offset size  field
+ * 0      2     magic        0x4543 ("EC")
+ * 2      1     version      protocol version (currently 1, 2 = relay)
+ * 3      1     channel      QH::GameChannel
+ * 4      4     session      32-bit session id (0 = server->all broadcast)
+ * 8      4     seq          per-(session,channel) 32-bit sequence
+ * 12     2     cmd          package command = QH_PACKAGE hash16
+ * 14     2     crc16        qa_common::hash16 over bytes [2..16+payload)
+ * 16     n     payload      AbstractData::toBytes()
+ * 16+n   2     frag         0 = single packet, else ((index+1) << 1) | isLast
+ * @endcode
+ *
+ * The frag encoding carries the index (up to 32766 fragments) and a
+ * last-fragment flag instead of a count: a 300 KB payload needs 260
+ * fragments, which a count byte cannot express. The count is inferred
+ * from the last fragment's index.
+ *
+ * The CRC range is the only implementable reading of the spec's
+ * "[2..len)": the CRC field itself is hashed as zero and the frag tail
+ * is excluded (both on send and on verify), otherwise the value would
+ * be self-referential. This matches the verified demo stand-in
+ * (EcliptcaDemoMultiplayerP1, issue #268).
+ *
+ * `maxPayload()` is 1200 − 18 = **1182**: the fixed part of a datagram
+ * is 16 header bytes + 2 frag bytes. `split()` cuts a payload over that
+ * budget into numbered fragments that all share the whole packet's
+ * (session, channel, seq, cmd); `reassemble()` rebuilds it.
+ */
+class HEARTSHARED_EXPORT GamePacket {
+public:
+    /// The §3.4.1 magic, "EC" @ offset 0.
+    static constexpr quint16 Magic = 0x4543;
+    /// The current protocol version @ offset 2.
+    static constexpr quint8 Version = 1;
+    /// Relay-mode version (§3.9.5): version ≥ 2 carries relay semantics.
+    static constexpr quint8 RelayVersion = 2;
+    /// The largest version `fromBytes()` accepts.
+    static constexpr quint8 MaxVersion = RelayVersion;
+    /// The command of an ack datagram (Meta channel, payload = u32 seq).
+    static constexpr quint16 AckCmd = 0xFFFE;
+
+    /// Bytes before the payload (magic .. crc).
+    static constexpr unsigned int headerSize() { return 16; }
+    /// The frag field after the payload.
+    static constexpr unsigned int fragFieldSize() { return 2; }
+    /// The fixed part of a datagram: header + frag field.
+    static constexpr unsigned int fixedSize() { return headerSize() + fragFieldSize(); }
+    /// MTU-safe payload budget: 1200 − 18 = 1182.
+    static constexpr unsigned int maxPayload() { return 1200 - fixedSize(); }
+
+    quint16 magic = Magic;
+    quint8 version = Version;
+    quint8 channel = 0; //!< QH::GameChannel
+    quint32 session = 0;
+    quint32 seq = 0;
+    quint16 cmd = 0;
+    quint16 crc = 0;
+    QByteArray payload;
+
+    GamePacket() = default;
+
+    /**
+     * @brief toBytes serializes this packet, computing the CRC (with the
+     *        CRC field hashed as zero, frag tail excluded).
+     * @param out the datagram bytes on success.
+     * @return true on success.
+     */
+    bool toBytes(QByteArray &out) const;
+
+    /**
+     * @brief fromBytes parses one datagram; rejects a bad magic, an
+     *        unsupported version, a short datagram or a CRC mismatch.
+     *        On failure *this is left unchanged.
+     * @return true on success.
+     */
+    bool fromBytes(const QByteArray &in);
+
+    /// @brief isFragment true when this packet is one of several fragments.
+    bool isFragment() const { return _isFragment; }
+
+    /// @brief fragmentIndex 0-based index of this fragment (0 for single).
+    quint16 fragmentIndex() const { return _fragmentIndex; }
+
+    /// @brief isLastFragment true for the final fragment of a split.
+    bool isLastFragment() const { return _isFragment && _isLastFragment; }
+
+    /**
+     * @brief split cuts `whole` into datagrams of at most `maxPayload()`
+     *        payload bytes, all sharing its (session, channel, seq, cmd).
+     *        A payload that already fits yields a single (unfragmented)
+     *        packet.
+     */
+    static QVector<GamePacket> split(const GamePacket &whole);
+
+    /**
+     * @brief reassemble rebuilds the whole packet from its fragments:
+     *        they must share (session, channel, version, cmd), cover
+     *        indices 0..last-1 exactly once, and include the fragment
+     *        flagged last (whose index defines the fragment count).
+     * @return true on success (*out is the whole packet).
+     */
+    static bool reassemble(const QVector<GamePacket> &fragments, GamePacket &out);
+
+private:
+    quint16 _fragmentIndex = 0;
+    bool _isFragment = false;
+    bool _isLastFragment = false;
+
+    friend class GameUdpSocket;
+};
+
+} // namespace QH
+
+Q_DECLARE_METATYPE(QH::GamePacket)
+
+#endif // GAMEPACKET_H

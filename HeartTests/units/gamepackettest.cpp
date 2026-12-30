@@ -1,0 +1,215 @@
+/*
+ * Copyright (C) 2018-2027 QuasarApp.
+ * Distributed under the lgplv3 software license, see the accompanying
+ * Everyone is permitted to copy and distribute verbatim copies
+ * of this license document, but changing it is not allowed.
+ */
+
+#include "gamepackettest.h"
+
+#include <abstractdata.h>
+#include <gamepacket.h>
+#include <gamepacketparser.h>
+#include <gameudpsocket.h>
+#include <hostaddress.h>
+
+#include <QDeadlineTimer>
+#include <QElapsedTimer>
+
+namespace {
+
+class TestPackage : public QH::PKG::AbstractData {
+    QH_PACKAGE("GamePacketTestPackage")
+public:
+    QString text;
+
+protected:
+    QDataStream &fromStream(QDataStream &stream) override {
+        stream >> text;
+        return stream;
+    }
+    QDataStream &toStream(QDataStream &stream) const override {
+        stream << text;
+        return stream;
+    }
+};
+
+bool waitUntil(const std::function<bool()> &predicate, int timeoutMs = 3000) {
+    QDeadlineTimer deadline(timeoutMs);
+    while (!deadline.hasExpired()) {
+        if (predicate()) {
+            return true;
+        }
+        QCoreApplication::processEvents();
+        QTest::qSleep(5);
+    }
+    return predicate();
+}
+
+QH::GamePacket makePacket(quint8 channel, quint32 session, quint32 seq, quint16 cmd,
+                          const QByteArray &payload) {
+    QH::GamePacket packet;
+    packet.channel = channel;
+    packet.session = session;
+    packet.seq = seq;
+    packet.cmd = cmd;
+    packet.payload = payload;
+    return packet;
+}
+
+void roundTripTest() {
+    QCOMPARE(QH::GamePacket::Magic, quint16(0x4543));
+    QCOMPARE(QH::GamePacket::headerSize(), 16u);
+    QCOMPARE(QH::GamePacket::fixedSize(), 18u);
+    QCOMPARE(QH::GamePacket::maxPayload(), 1182u);
+
+    const auto packet = makePacket(1, 42, 7, 0x1234, QByteArray("hello"));
+    QByteArray datagram;
+    QVERIFY(packet.toBytes(datagram));
+    QCOMPARE(datagram.size(), 18 + 5);
+    QCOMPARE(static_cast<quint16>((static_cast<quint8>(datagram[0]) << 8)
+                                  | static_cast<quint8>(datagram[1])), quint16(0x4543));
+    QCOMPARE(datagram[2], static_cast<char>(1)); // version @ 2
+    QCOMPARE(datagram[3], static_cast<char>(1)); // channel @ 3
+
+    QH::GamePacket parsed;
+    QVERIFY(parsed.fromBytes(datagram));
+    QCOMPARE(parsed.session, quint32(42));
+    QCOMPARE(parsed.seq, quint32(7));
+    QCOMPARE(parsed.cmd, quint16(0x1234));
+    QCOMPARE(parsed.payload, QByteArray("hello"));
+    QVERIFY(!parsed.isFragment());
+    QVERIFY(!parsed.isLastFragment());
+
+    // Corrupt payload byte -> CRC drop; bad magic and truncation too.
+    QByteArray corrupted = datagram;
+    corrupted[16] ^= 0xFF;
+    QVERIFY(!parsed.fromBytes(corrupted));
+    corrupted = datagram;
+    corrupted[0] = '\0';
+    QVERIFY(!parsed.fromBytes(corrupted));
+    QVERIFY(!parsed.fromBytes(datagram.left(10)));
+    // A failed parse leaves the previous value untouched.
+    QCOMPARE(parsed.payload, QByteArray("hello"));
+}
+
+void fragmentationTest() {
+    QByteArray big(300 * 1024, '\0');
+    for (int i = 0; i < big.size(); ++i) {
+        big[i] = static_cast<char>(i % 251);
+    }
+    const auto whole = makePacket(0, 9, 3, 0xABCD, big);
+    const QVector<QH::GamePacket> fragments = QH::GamePacket::split(whole);
+    QVERIFY(fragments.size() > 200);
+    for (const QH::GamePacket &fragment : fragments) {
+        QVERIFY(fragment.isFragment());
+        QVERIFY(fragment.payload.size() <= static_cast<int>(QH::GamePacket::maxPayload()));
+        QByteArray datagram;
+        QVERIFY(fragment.toBytes(datagram));
+        QVERIFY(datagram.size() <= 1200);
+        QH::GamePacket reparsed;
+        QVERIFY(reparsed.fromBytes(datagram));
+        QCOMPARE(reparsed.fragmentIndex(), fragment.fragmentIndex());
+        QCOMPARE(reparsed.isLastFragment(), fragment.isLastFragment());
+    }
+    // Reassemble from a shuffled order.
+    QVector<QH::GamePacket> shuffled = fragments;
+    std::reverse(shuffled.begin(), shuffled.end());
+    QH::GamePacket reassembled;
+    QVERIFY(QH::GamePacket::reassemble(shuffled, reassembled));
+    QCOMPARE(reassembled.payload, big);
+    QCOMPARE(reassembled.session, quint32(9));
+    QCOMPARE(reassembled.cmd, quint16(0xABCD));
+    QVERIFY(!reassembled.isFragment());
+
+    // A missing fragment and a duplicate must not reassemble.
+    QVector<QH::GamePacket> missing = fragments;
+    missing.removeAt(5);
+    QVERIFY(!QH::GamePacket::reassemble(missing, reassembled));
+    QVector<QH::GamePacket> duplicate = fragments;
+    duplicate[1] = duplicate[0];
+    QVERIFY(!QH::GamePacket::reassemble(duplicate, reassembled));
+}
+
+void parserTest() {
+    QH::GamePacketParser parser;
+    parser.registerPackageType<TestPackage>();
+    QVERIFY(parser.isRegistered(TestPackage::command()));
+
+    TestPackage original;
+    original.text = QStringLiteral("round-trip");
+    const auto packet = makePacket(2, 1, 0, static_cast<quint16>(TestPackage::command()),
+                                   original.toBytes());
+    QH::PKG::AbstractData *parsed = nullptr;
+    QVERIFY(parser.parse(packet, parsed));
+    QVERIFY(parsed != nullptr);
+    QCOMPARE(parsed->toBytes(), original.toBytes());
+    delete parsed;
+
+    const auto unknown = makePacket(2, 1, 1, quint16(0x00FF), QByteArray());
+    parsed = reinterpret_cast<QH::PKG::AbstractData *>(0x1); // must be reset to nullptr
+    QVERIFY(!parser.parse(unknown, parsed));
+    QVERIFY(parsed == nullptr);
+    QCOMPARE(parser.unknownCommandCount(), quint64(1));
+}
+
+void socketTest() {
+    constexpr int serverPort = TEST_PORT + 20;
+    constexpr int clientPort = TEST_PORT + 21;
+    QH::GameUdpSocket server;
+    QH::GameUdpSocket client;
+    QVERIFY(server.bind(QH::HostAddress(TEST_LOCAL_HOST, serverPort)));
+    QVERIFY(client.connectTo(QH::HostAddress(TEST_LOCAL_HOST, serverPort)));
+
+    int serverOpenedSession = -1;
+    QByteArray serverGot;
+    QH::GameChannel serverGotChannel = QH::GameChannel::Snapshot;
+    QObject::connect(&server, &QH::GameUdpSocket::packetReceived,
+                     [&](int sessionId, QH::GameChannel ch, const QH::GamePacket &pkt) {
+                         serverGotChannel = ch;
+                         serverGot = pkt.payload;
+                         serverOpenedSession = sessionId;
+                     });
+
+    client.sendTo(1, QH::GameChannel::Input, quint16(77), QByteArray("hello"));
+    QVERIFY(waitUntil([&] { return serverOpenedSession == 1; }));
+    QCOMPARE(serverGot, QByteArray("hello"));
+    QCOMPARE(serverGotChannel, QH::GameChannel::Input);
+
+    QByteArray clientGot;
+    QObject::connect(&client, &QH::GameUdpSocket::packetReceived,
+                     [&](int, QH::GameChannel, const QH::GamePacket &pkt) {
+                         clientGot = pkt.payload;
+                     });
+
+    // Meta is reliable: the ack must drain the send cache.
+    server.sendTo(1, QH::GameChannel::Meta, quint16(88), QByteArray("meta"));
+    QVERIFY(waitUntil([&] { return clientGot == QByteArray("meta"); }));
+    QVERIFY(waitUntil([&] { return server.pendingReliableCount() == 0; }));
+    QVERIFY(server.ackCount() >= 1);
+
+    // A 5 KB snapshot is fragmented on the wire and reassembled whole.
+    QByteArray big(5000, 'x');
+    server.sendTo(1, QH::GameChannel::Snapshot, quint16(99), big);
+    QVERIFY(waitUntil([&] { return clientGot.size() == big.size(); }));
+    QCOMPARE(clientGot, big);
+
+    // Broadcast reaches the client with session 0.
+    clientGot.clear();
+    server.sendBroadcast(QH::GameChannel::Chat, quint16(55), QByteArray("all"));
+    QVERIFY(waitUntil([&] { return clientGot == QByteArray("all"); }));
+
+    server.close(1);
+    client.close();
+    server.close();
+}
+
+} // namespace
+
+void GamePacketTest::test() {
+    roundTripTest();
+    fragmentationTest();
+    parserTest();
+    socketTest();
+}
+
