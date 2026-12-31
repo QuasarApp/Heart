@@ -44,6 +44,17 @@ quint16 calcCrc(const QByteArray &datagram) {
 
 } // namespace
 
+// Out-of-line definitions of the static constexpr members: on Windows the
+// HEARTSHARED_EXPORT (Q_DECL_IMPORT) class suppresses the C++17 implicit
+// inline definition, so an odr-use (e.g. QCOMPARE on Magic) in a consumer
+// TU needs a real definition exported from libHeart (undefined reference
+// to __imp__ZN2QH10GamePacket5MagicE on MinGW otherwise).
+constexpr quint16 GamePacket::Magic;
+constexpr quint8 GamePacket::Version;
+constexpr quint8 GamePacket::RelayVersion;
+constexpr quint8 GamePacket::MaxVersion;
+constexpr quint16 GamePacket::AckCmd;
+
 bool GamePacket::toBytes(QByteArray &out) const {
     out = QByteArray(static_cast<int>(fixedSize()) + payload.size(), '\0');
     putU16(out, 0, magic);

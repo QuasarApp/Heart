@@ -31,6 +31,13 @@ quint32 getU32be(const QByteArray &data, int offset) {
 
 } // namespace
 
+// Out-of-line definitions of the static constexpr members, for the same
+// Windows Q_DECL_IMPORT reason as in gamepacket.cpp: an odr-use in a
+// consumer TU needs a real definition exported from libHeart.
+constexpr int GameUdpSocket::kMaxRetransmits;
+constexpr int GameUdpSocket::kRetransmitIntervalMs;
+constexpr int GameUdpSocket::kReliableCacheSize;
+
 quint64 GameUdpSocket::pendingKey(const HostAddress &destination, quint32 seq, quint32 session) {
     return endpointKey(destination) ^ (static_cast<quint64>(seq) << 32)
             ^ (static_cast<quint64>(session) << 16);
