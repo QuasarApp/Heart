@@ -58,7 +58,8 @@ enum class GameCloseReason : quint8 {
  * from an unknown endpoint opens a session (the packet's own session
  * id when non-zero, else the next free id from 1). `connectTo()` is
  * the client side: the peer endpoint is remembered and packets are
- * sent with the local session id (`setLocalSessionId`, default 1).
+ * sent with the session id passed to `sendTo()` / `sendData()`
+ * (0 lets the server allocate one on first contact).
  * `sendBroadcast()` sends session-0 datagrams to every known session.
  *
  * Sending an `AbstractData` goes through
@@ -96,6 +97,10 @@ public:
     void sendBroadcast(GameChannel ch, quint16 cmd, const QByteArray &payload);
 
     /// Send `data` on `ch` to `sessionId` via `AbstractData::toPackage()`.
+    /// A `MultiversionData` is sent at its latest supported version
+    /// (`packageVersion()`): the UDP path has no version negotiation with
+    /// the peer, and the receiver's `MultiversionData::fromStream()`
+    /// auto-detects the magic-tagged payload.
     /// @return the package hash, or 0 when the data cannot be converted
     ///         or the socket is not running.
     unsigned int sendData(const PKG::AbstractData *data, int sessionId, GameChannel ch);
@@ -115,10 +120,6 @@ public:
     bool relayMode() const { return _relayMode; }
     quint32 relaySessionId() const { return _relaySessionId; }
 
-    /// The session id a client sends with (default 1).
-    void setLocalSessionId(int sessionId);
-    int localSessionId() const { return _localSessionId; }
-
     /// The bound local address (valid after `bind()`).
     HostAddress localAddress() const;
 
@@ -128,6 +129,9 @@ public:
     int pendingReliableCount() const { return static_cast<int>(_reliableCache.size()); }
 
 signals:
+    /// @brief packetReceived emitted for a complete (reassembled) packet.
+    ///        On the server side @a sessionId is the session opened for
+    ///        the sender endpoint, not necessarily the wire session id.
     void packetReceived(int sessionId, QH::GameChannel ch, const QH::GamePacket &pkt);
     void sessionOpened(int sessionId, const QH::HostAddress &from);
     void sessionClosed(int sessionId, QH::GameCloseReason reason);
@@ -179,7 +183,6 @@ private:
     void closeImpl(int sessionId);
     void closeImpl();
     void setRelayImpl(bool relayMode, quint32 relaySessionId);
-    void setLocalSessionIdImpl(int sessionId);
 
     void ensureSocket();
     void ensureRetransmitTimer();
@@ -202,7 +205,6 @@ private:
     bool _closed = true;
     bool _relayMode = false;
     quint32 _relaySessionId = 0;
-    int _localSessionId = 1;
     HostAddress _peer; //!< client side: the remembered peer endpoint
     bool _hasPeer = false;
     QHash<QString, int> _endpointToSession; //!< key: HostAddress::toString()

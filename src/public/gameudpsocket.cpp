@@ -8,6 +8,7 @@
 #include "gameudpsocket.h"
 
 #include <abstractdata.h>
+#include <multiversiondata.h>
 #include <package.h>
 
 #include <QDateTime>
@@ -24,6 +25,22 @@ void putU32be(QByteArray &data, int offset, quint32 value) {
 
 quint32 getU32be(const QByteArray &data, int offset) {
     return qFromBigEndian<quint32>(reinterpret_cast<const quint8 *>(data.constData() + offset));
+}
+
+/// Convert @a data to a Heart Package, like AbstractNode::sendData() does
+/// with AbstractData::toPackage(). The TCP path negotiates a DistVersion
+/// with the destination node first; the UDP path has no version exchange,
+/// so a MultiversionData is sent at its own latest supported version
+/// (packageVersion()) - its magic-tagged payload is auto-detected by
+/// MultiversionData::fromStream() on the receiving side. Using the empty
+/// DistVersion{} here would force version 0 and silently drop the payload
+/// of every package whose serializers start above 0.
+bool toGamePackage(const PKG::AbstractData *data, Package &package) {
+    if (const auto *multi = dynamic_cast<const PKG::MultiversionData *>(data)) {
+        return data->toPackage(package, multi->packageVersion());
+    }
+
+    return data->toPackage(package, DistVersion{});
 }
 
 } // namespace
@@ -110,7 +127,7 @@ unsigned int GameUdpSocket::sendData(const PKG::AbstractData *data, int sessionI
     // Same conversion as AbstractNode::sendData(): toPackage() fills
     // the Heart Package header and hash from the AbstractData.
     Package package;
-    if (!data->toPackage(package, DistVersion{})) {
+    if (!toGamePackage(data, package)) {
         return 0;
     }
     const unsigned int hash = package.hdr.hash;
@@ -125,7 +142,7 @@ unsigned int GameUdpSocket::sendData(const PKG::AbstractData *data, GameChannel 
         return 0;
     }
     Package package;
-    if (!data->toPackage(package, DistVersion{})) {
+    if (!toGamePackage(data, package)) {
         return 0;
     }
     const unsigned int hash = package.hdr.hash;
@@ -152,13 +169,6 @@ void GameUdpSocket::close() {
 void GameUdpSocket::setRelay(bool relayMode, quint32 relaySessionId) {
     asyncLauncher([this, relayMode, relaySessionId]() {
         setRelayImpl(relayMode, relaySessionId);
-        return true;
-    });
-}
-
-void GameUdpSocket::setLocalSessionId(int sessionId) {
-    asyncLauncher([this, sessionId]() {
-        setLocalSessionIdImpl(sessionId);
         return true;
     });
 }
@@ -215,10 +225,6 @@ void GameUdpSocket::setRelayImpl(bool relayMode, quint32 relaySessionId) {
     _relaySessionId = relaySessionId;
 }
 
-void GameUdpSocket::setLocalSessionIdImpl(int sessionId) {
-    _localSessionId = sessionId > 0 ? sessionId : 1;
-}
-
 void GameUdpSocket::sendToImpl(int sessionId, GameChannel ch, quint16 cmd,
                                const QByteArray &payload) {
     if (_closed || !_socket) {
@@ -235,8 +241,9 @@ void GameUdpSocket::sendToImpl(int sessionId, GameChannel ch, quint16 cmd,
         if (!_hasPeer) {
             return;
         }
+        // Client side: the explicit @a sessionId is the wire session id
+        // (0 lets the server allocate one on first contact).
         destination = _peer;
-        wireSession = static_cast<quint32>(_localSessionId);
     }
     if (_relayMode) {
         wireSession = _relaySessionId;
@@ -367,6 +374,25 @@ void GameUdpSocket::closeImpl(int sessionId) {
     }
     _endpointToSession.remove(endpointKey(it.value()));
     _sessionToEndpoint.erase(it);
+    // Purge the closed session's state: pending retransmits must not keep
+    // hitting a dead endpoint, and a re-opened endpoint must not be
+    // dropped as a stale sequence number.
+    for (auto rit = _reliableCache.begin(); rit != _reliableCache.end();) {
+        if (rit.key().session == static_cast<quint32>(sessionId)) {
+            const ReliableKey key = rit.key();
+            ++rit;
+            uncacheReliable(key);
+        } else {
+            ++rit;
+        }
+    }
+    for (auto sit = _lastReceivedSeq.begin(); sit != _lastReceivedSeq.end();) {
+        if ((sit.key() >> 8) == static_cast<quint64>(sessionId)) {
+            sit = _lastReceivedSeq.erase(sit);
+        } else {
+            ++sit;
+        }
+    }
     emit sessionClosed(sessionId, GameCloseReason::Local);
 }
 
@@ -483,6 +509,11 @@ void GameUdpSocket::dispatchReceived(const GamePacket &pkt, const HostAddress &f
         }
     }
     _lastReceivedSeq[seqKey] = pkt.seq;
+    // The session reported to the application is the one the server
+    // actually opened for this endpoint: a wire session id of 0 (or one
+    // already taken by another endpoint) is replaced by the allocated id,
+    // so packetReceived() and sessionOpened() always agree.
+    int effectiveSession = static_cast<int>(pkt.session);
     if (_serverMode && !_endpointToSession.contains(endpointKey(from))) {
         int sessionId = static_cast<int>(pkt.session);
         if (sessionId == 0 || _sessionToEndpoint.contains(sessionId)) {
@@ -491,11 +522,12 @@ void GameUdpSocket::dispatchReceived(const GamePacket &pkt, const HostAddress &f
                 sessionId = _nextSessionId++;
             }
         }
+        effectiveSession = sessionId;
         _endpointToSession.insert(endpointKey(from), sessionId);
         _sessionToEndpoint.insert(sessionId, from);
         emit sessionOpened(sessionId, from);
     }
-    emit packetReceived(static_cast<int>(pkt.session), ch, pkt);
+    emit packetReceived(effectiveSession, ch, pkt);
 }
 
 } // namespace QH

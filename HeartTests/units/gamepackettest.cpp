@@ -12,6 +12,7 @@
 #include <gamepacketparser.h>
 #include <gameudpsocket.h>
 #include <hostaddress.h>
+#include <multiversiondata.h>
 
 #include <QDeadlineTimer>
 #include <QElapsedTimer>
@@ -33,6 +34,48 @@ protected:
         stream << text;
         return stream;
     }
+};
+
+// Serializers start at version 1 (no version 0): forcing DistVersion{}
+// (0:0) on send would pick no serializer and drop the payload, so the
+// UDP path must send this at its latest supported version instead.
+class MultiVersionTestPackage : public QH::PKG::MultiversionData {
+    QH_PACKAGE("GamePacketTestMultiVersionPackage")
+public:
+    int v1 = 0;
+    int v2 = 0;
+    int lastSerializedTo = 0;
+
+    MultiVersionTestPackage() : QH::PKG::MultiversionData({
+        {1, {
+            // from
+            [this](QDataStream &stream) -> QDataStream & {
+                stream >> v1;
+                return stream;
+            },
+            // to
+            [this](QDataStream &stream) -> QDataStream & {
+                lastSerializedTo = 1;
+                stream << v1;
+                return stream;
+            },
+        }},
+        {2, {
+            // from
+            [this](QDataStream &stream) -> QDataStream & {
+                stream >> v1;
+                stream >> v2;
+                return stream;
+            },
+            // to
+            [this](QDataStream &stream) -> QDataStream & {
+                lastSerializedTo = 2;
+                stream << v1;
+                stream << v2;
+                return stream;
+            },
+        }},
+    }) {}
 };
 
 bool waitUntil(const std::function<bool()> &predicate, int timeoutMs = 3000) {
@@ -159,6 +202,25 @@ void parserTest() {
     QVERIFY(parser.genPackage(TestPackage::command()) != nullptr);
     QVERIFY(parser.genPackage(quint16(0x00FF)) == nullptr);
 
+    // MultiversionData: registration records its DistVersion (iParser
+    // inherited), and a latest-version (v2) payload parses back through
+    // MultiversionData::fromStream()'s magic detection.
+    parser.registerPackageType<MultiVersionTestPackage>();
+    QVERIFY(parser.multiVersionPackages().contains(MultiVersionTestPackage::command()));
+    MultiVersionTestPackage multiOriginal;
+    multiOriginal.v1 = 10;
+    multiOriginal.v2 = 20;
+    QH::Package multiPackage;
+    QVERIFY(multiOriginal.toPackage(multiPackage, multiOriginal.packageVersion()));
+    QCOMPARE(multiOriginal.lastSerializedTo, 2);
+    QSharedPointer<QH::PKG::AbstractData> multiParsed;
+    QVERIFY(parser.parse(makePacket(2, 1, 2, multiPackage.hdr.command, multiPackage.data),
+                         multiParsed));
+    auto multiData = multiParsed.staticCast<MultiVersionTestPackage>();
+    QVERIFY(multiData != nullptr);
+    QCOMPARE(multiData->v1, 10);
+    QCOMPARE(multiData->v2, 20);
+
     TestPackage original;
     original.text = QStringLiteral("round-trip");
     QH::Package package;
@@ -254,7 +316,7 @@ void socketTest() {
     QObject::connect(&server, &QH::GameUdpSocket::packetReceived,
                      [&](int, QH::GameChannel, const QH::GamePacket &pkt) {
                          QSharedPointer<QH::PKG::AbstractData> data;
-                         if (parser.parse(pkt, data)) {
+                         if (pkt.cmd == TestPackage::command() && parser.parse(pkt, data)) {
                              serverText = static_cast<TestPackage *>(data.data())->text;
                          }
                      });
@@ -262,6 +324,58 @@ void socketTest() {
     sent.text = QStringLiteral("via-sendData");
     QVERIFY(client.sendData(&sent, 1, QH::GameChannel::Chat) != 0u);
     QVERIFY(waitUntil([&] { return serverText == QStringLiteral("via-sendData"); }));
+
+    // MultiversionData over the socket: sent at its latest version
+    // (packageVersion(), not DistVersion{}) and parsed back by the
+    // server-side GamePacketParser.
+    parser.registerPackageType<MultiVersionTestPackage>();
+    int multiV1 = -1;
+    int multiV2 = -1;
+    QObject::connect(&server, &QH::GameUdpSocket::packetReceived,
+                     [&](int, QH::GameChannel, const QH::GamePacket &pkt) {
+                         QSharedPointer<QH::PKG::AbstractData> data;
+                         if (pkt.cmd == MultiVersionTestPackage::command()
+                                 && parser.parse(pkt, data)) {
+                             auto multi = static_cast<MultiVersionTestPackage *>(data.data());
+                             multiV1 = multi->v1;
+                             multiV2 = multi->v2;
+                         }
+                     });
+    MultiVersionTestPackage multiSent;
+    multiSent.v1 = 7;
+    multiSent.v2 = 8;
+    QVERIFY(client.sendData(&multiSent, 1, QH::GameChannel::Chat) != 0u);
+    QCOMPARE(multiSent.lastSerializedTo, 2);
+    QVERIFY(waitUntil([&] { return multiV1 == 7 && multiV2 == 8; }));
+
+    // A second client opening with wire session 0 gets a server-allocated
+    // session, and packetReceived() reports that allocated id (not 0).
+    QH::GameUdpSocket client2;
+    QVERIFY(client2.connectTo(QH::HostAddress(TEST_LOCAL_HOST, serverPort)));
+    int openedSession = -1;
+    int receivedSession = -1;
+    bool closedSession = false;
+    QObject::connect(&server, &QH::GameUdpSocket::sessionOpened,
+                     [&](int sessionId, const QH::HostAddress &) { openedSession = sessionId; });
+    QObject::connect(&server, &QH::GameUdpSocket::packetReceived,
+                     [&](int sessionId, QH::GameChannel, const QH::GamePacket &pkt) {
+                         if (pkt.payload == QByteArray("second")) {
+                             receivedSession = sessionId;
+                         }
+                     });
+    QObject::connect(&server, &QH::GameUdpSocket::sessionClosed,
+                     [&](int sessionId, QH::GameCloseReason reason) {
+                         if (reason == QH::GameCloseReason::Local) {
+                             closedSession = true;
+                         }
+                     });
+    client2.sendTo(0, QH::GameChannel::Input, quint16(78), QByteArray("second"));
+    QVERIFY(waitUntil([&] { return receivedSession != -1; }));
+    QVERIFY(openedSession > 1); // 1 is taken by the first client
+    QCOMPARE(receivedSession, openedSession);
+    server.close(openedSession);
+    QVERIFY(waitUntil([&] { return closedSession; }));
+    client2.close();
 
     server.close(1);
     client.close();
