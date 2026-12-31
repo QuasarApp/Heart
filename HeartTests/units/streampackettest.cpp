@@ -470,4 +470,3 @@ void StreamPacketTest::test() {
     fragmentSenderIsolationTest();
     threadTest();
 }
-
