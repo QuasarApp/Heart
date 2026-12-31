@@ -31,7 +31,7 @@ quint32 getU32(const QByteArray &data, int offset) {
 }
 
 /// CRC over bytes [2, headerSize()+payloadSize) with the CRC field zeroed
-/// (the frag tail is excluded — see the GamePacket class doc).
+/// (the frag tail is excluded - see the GamePacket class doc).
 quint16 calcCrc(const QByteArray &datagram) {
     QByteArray check = datagram;
     check[14] = '\0';
@@ -48,7 +48,7 @@ quint16 calcCrc(const QByteArray &datagram) {
 // HEARTSHARED_EXPORT (Q_DECL_IMPORT) class suppresses the C++17 implicit
 // inline definition, so an odr-use (e.g. QCOMPARE on Magic) in a consumer
 // TU needs a real definition exported from libHeart (undefined reference
-// to __imp__ZN2QH10GamePacket5MagicE on MinGW otherwise).
+// to __imp__ZN2QH10GamePacket5MagicE on MinGw otherwise).
 constexpr quint16 GamePacket::Magic;
 constexpr quint8 GamePacket::Version;
 constexpr quint8 GamePacket::RelayVersion;
@@ -86,6 +86,10 @@ bool GamePacket::fromBytes(const QByteArray &in) {
     if (version == 0 || version > MaxVersion) {
         return false;
     }
+    const quint8 channel = static_cast<quint8>(in[3]);
+    if (channel > static_cast<quint8>(GameChannel::Chat)) {
+        return false;
+    }
     if (getU16(in, 14) != calcCrc(in)) {
         return false;
     }
@@ -101,16 +105,16 @@ bool GamePacket::fromBytes(const QByteArray &in) {
     GamePacket parsed;
     parsed.magic = getU16(in, 0);
     parsed.version = version;
-    parsed.channel = static_cast<quint8>(in[3]);
+    parsed.channel = channel;
     parsed.session = getU32(in, 4);
     parsed.seq = getU32(in, 8);
     parsed.cmd = getU16(in, 12);
     parsed.crc = getU16(in, 14);
     parsed.payload = in.mid(static_cast<int>(headerSize()),
                             in.size() - static_cast<int>(fixedSize()));
-    parsed._fragmentIndex = index;
-    parsed._isFragment = isFragment;
-    parsed._isLastFragment = isLast;
+    if (isFragment) {
+        parsed.setFragment(index, isLast);
+    }
     *this = parsed;
     return true;
 }
@@ -119,9 +123,7 @@ QVector<GamePacket> GamePacket::split(const GamePacket &whole) {
     QVector<GamePacket> result;
     if (whole.payload.size() <= static_cast<int>(maxPayload())) {
         GamePacket single = whole;
-        single._fragmentIndex = 0;
-        single._isFragment = false;
-        single._isLastFragment = false;
+        single.clearFragment();
         result.append(single);
         return result;
     }
@@ -132,9 +134,7 @@ QVector<GamePacket> GamePacket::split(const GamePacket &whole) {
         GamePacket fragment = whole;
         const int offset = index * static_cast<int>(maxPayload());
         fragment.payload = whole.payload.mid(offset, static_cast<int>(maxPayload()));
-        fragment._fragmentIndex = static_cast<quint16>(index);
-        fragment._isFragment = true;
-        fragment._isLastFragment = (index == count - 1);
+        fragment.setFragment(static_cast<quint16>(index), index == count - 1);
         result.append(fragment);
     }
     return result;
@@ -146,9 +146,7 @@ bool GamePacket::reassemble(const QVector<GamePacket> &fragments, GamePacket &ou
     }
     if (fragments.size() == 1 && !fragments.first().isFragment()) {
         out = fragments.first();
-        out._fragmentIndex = 0;
-        out._isFragment = false;
-        out._isLastFragment = false;
+        out.clearFragment();
         return true;
     }
     const GamePacket &first = fragments.first();
@@ -192,9 +190,7 @@ bool GamePacket::reassemble(const QVector<GamePacket> &fragments, GamePacket &ou
     for (const QByteArray &part : parts) {
         whole.payload.append(part);
     }
-    whole._fragmentIndex = 0;
-    whole._isFragment = false;
-    whole._isLastFragment = false;
+    whole.clearFragment();
     out = whole;
     return true;
 }

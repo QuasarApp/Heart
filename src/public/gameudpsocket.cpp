@@ -7,19 +7,16 @@
 
 #include "gameudpsocket.h"
 
+#include <abstractdata.h>
+#include <package.h>
+
 #include <QDateTime>
-#include <QMetaType>
 #include <QTimer>
 #include <QUdpSocket>
 #include <QtEndian>
 
 namespace QH {
 namespace {
-
-quint64 endpointKey(const HostAddress &address) {
-    return (static_cast<quint64>(address.port()) << 32)
-            ^ static_cast<quint64>(qHash(address));
-}
 
 void putU32be(QByteArray &data, int offset, quint32 value) {
     qToBigEndian<quint32>(value, reinterpret_cast<quint8 *>(data.data() + offset));
@@ -38,60 +35,49 @@ constexpr int GameUdpSocket::kMaxRetransmits;
 constexpr int GameUdpSocket::kRetransmitIntervalMs;
 constexpr int GameUdpSocket::kReliableCacheSize;
 
-quint64 GameUdpSocket::pendingKey(const HostAddress &destination, quint32 seq, quint32 session) {
-    return endpointKey(destination) ^ (static_cast<quint64>(seq) << 32)
-            ^ (static_cast<quint64>(session) << 16);
+uint qHash(const GameUdpSocket::ReliableKey &key) {
+    return qHash(key.destination.toString())
+            ^ ::qHash(key.seq) ^ (::qHash(key.session) * 2654435761u);
+}
+
+uint qHash(const GameUdpSocket::FragmentKey &key) {
+    return ::qHash(key.session) ^ (::qHash(key.channel) * 2654435761u)
+            ^ (::qHash(key.seq) * 40503u);
 }
 
 quint64 GameUdpSocket::sessionChannelKey(quint32 session, GameChannel ch) {
+    // channel is a GameChannel (<= 3), so packing it in the low byte
+    // is exact: the key is a bijection over (session, channel).
     return (static_cast<quint64>(session) << 8) | static_cast<quint64>(ch);
 }
 
-GameUdpSocket::GameUdpSocket(QThread *thread) : QObject() {
+GameUdpSocket::GameUdpSocket(QThread *thread) : Async(thread) {
     qRegisterMetaType<GamePacket>();
     qRegisterMetaType<GameCloseReason>();
     qRegisterMetaType<HostAddress>();
-    if (thread && thread != QThread::currentThread()) {
-        moveToThread(thread);
-    }
 }
 
 GameUdpSocket::~GameUdpSocket() {
-    if (QThread::currentThread() == thread()) {
+    // Close on the owning thread when it is still running; Async::
+    // asyncLauncher() executes directly when already on that thread
+    // and returns false (leaving the socket for the thread's teardown)
+    // when the thread has stopped.
+    asyncLauncher([this]() {
         closeImpl();
-    } else {
-        QMetaObject::invokeMethod(this,
-                                  static_cast<void (GameUdpSocket::*)()>(&GameUdpSocket::closeImpl),
-                                  Qt::BlockingQueuedConnection);
-    }
+        return true;
+    }, true);
 }
 
 bool GameUdpSocket::bind(const HostAddress &endpoint) {
-    bool result = false;
-    if (QThread::currentThread() == thread()) {
-        bindImpl(endpoint);
-        result = !_closed && _serverMode;
-    } else {
-        QMetaObject::invokeMethod(this, [&result, this, endpoint] {
-            bindImpl(endpoint);
-            result = !_closed && _serverMode;
-        }, Qt::BlockingQueuedConnection);
-    }
-    return result;
+    return asyncLauncher([this, endpoint]() {
+        return bindImpl(endpoint);
+    }, true);
 }
 
 bool GameUdpSocket::connectTo(const HostAddress &endpoint) {
-    bool result = false;
-    if (QThread::currentThread() == thread()) {
-        connectToImpl(endpoint);
-        result = !_closed && !_serverMode && _hasPeer;
-    } else {
-        QMetaObject::invokeMethod(this, [&result, this, endpoint] {
-            connectToImpl(endpoint);
-            result = !_closed && !_serverMode && _hasPeer;
-        }, Qt::BlockingQueuedConnection);
-    }
-    return result;
+    return asyncLauncher([this, endpoint]() {
+        return connectToImpl(endpoint);
+    }, true);
 }
 
 void GameUdpSocket::sendTo(int sessionId, GameChannel ch, const QByteArray &payload) {
@@ -100,13 +86,10 @@ void GameUdpSocket::sendTo(int sessionId, GameChannel ch, const QByteArray &payl
 
 void GameUdpSocket::sendTo(int sessionId, GameChannel ch, quint16 cmd,
                            const QByteArray &payload) {
-    if (QThread::currentThread() == thread()) {
+    asyncLauncher([this, sessionId, ch, cmd, payload]() {
         sendToImpl(sessionId, ch, cmd, payload);
-    } else {
-        QMetaObject::invokeMethod(this, [this, sessionId, ch, cmd, payload] {
-            sendToImpl(sessionId, ch, cmd, payload);
-        }, Qt::QueuedConnection);
-    }
+        return true;
+    });
 }
 
 void GameUdpSocket::sendBroadcast(GameChannel ch, const QByteArray &payload) {
@@ -114,53 +97,70 @@ void GameUdpSocket::sendBroadcast(GameChannel ch, const QByteArray &payload) {
 }
 
 void GameUdpSocket::sendBroadcast(GameChannel ch, quint16 cmd, const QByteArray &payload) {
-    if (QThread::currentThread() == thread()) {
+    asyncLauncher([this, ch, cmd, payload]() {
         sendBroadcastImpl(ch, cmd, payload);
-    } else {
-        QMetaObject::invokeMethod(this, [this, ch, cmd, payload] {
-            sendBroadcastImpl(ch, cmd, payload);
-        }, Qt::QueuedConnection);
+        return true;
+    });
+}
+
+unsigned int GameUdpSocket::sendData(const PKG::AbstractData *data, int sessionId, GameChannel ch) {
+    if (!data) {
+        return 0;
     }
+    // Same conversion as AbstractNode::sendData(): toPackage() fills
+    // the Heart Package header and hash from the AbstractData.
+    Package package;
+    if (!data->toPackage(package, DistVersion{})) {
+        return 0;
+    }
+    const unsigned int hash = package.hdr.hash;
+    return asyncLauncher([this, sessionId, ch, package]() {
+        sendToImpl(sessionId, ch, package.hdr.command, package.data);
+        return true;
+    }, true) ? hash : 0u;
+}
+
+unsigned int GameUdpSocket::sendData(const PKG::AbstractData *data, GameChannel ch) {
+    if (!data) {
+        return 0;
+    }
+    Package package;
+    if (!data->toPackage(package, DistVersion{})) {
+        return 0;
+    }
+    const unsigned int hash = package.hdr.hash;
+    return asyncLauncher([this, ch, package]() {
+        sendBroadcastImpl(ch, package.hdr.command, package.data);
+        return true;
+    }, true) ? hash : 0u;
 }
 
 void GameUdpSocket::close(int sessionId) {
-    if (QThread::currentThread() == thread()) {
+    asyncLauncher([this, sessionId]() {
         closeImpl(sessionId);
-    } else {
-        QMetaObject::invokeMethod(this, [this, sessionId] {
-            closeImpl(sessionId);
-        }, Qt::QueuedConnection);
-    }
+        return true;
+    });
 }
 
 void GameUdpSocket::close() {
-    if (QThread::currentThread() == thread()) {
+    asyncLauncher([this]() {
         closeImpl();
-    } else {
-        QMetaObject::invokeMethod(this,
-                                  static_cast<void (GameUdpSocket::*)()>(&GameUdpSocket::closeImpl),
-                                  Qt::QueuedConnection);
-    }
+        return true;
+    });
 }
 
 void GameUdpSocket::setRelay(bool relayMode, quint32 relaySessionId) {
-    if (QThread::currentThread() == thread()) {
+    asyncLauncher([this, relayMode, relaySessionId]() {
         setRelayImpl(relayMode, relaySessionId);
-    } else {
-        QMetaObject::invokeMethod(this, [this, relayMode, relaySessionId] {
-            setRelayImpl(relayMode, relaySessionId);
-        }, Qt::QueuedConnection);
-    }
+        return true;
+    });
 }
 
 void GameUdpSocket::setLocalSessionId(int sessionId) {
-    if (QThread::currentThread() == thread()) {
+    asyncLauncher([this, sessionId]() {
         setLocalSessionIdImpl(sessionId);
-    } else {
-        QMetaObject::invokeMethod(this, [this, sessionId] {
-            setLocalSessionIdImpl(sessionId);
-        }, Qt::QueuedConnection);
-    }
+        return true;
+    });
 }
 
 HostAddress GameUdpSocket::localAddress() const {
@@ -170,17 +170,14 @@ HostAddress GameUdpSocket::localAddress() const {
     return HostAddress();
 }
 
-void GameUdpSocket::bindImpl(const HostAddress &endpoint) {
+void GameUdpSocket::ensureSocket() {
     if (!_socket) {
         _socket = new QUdpSocket(this);
         connect(_socket, &QUdpSocket::readyRead, this, &GameUdpSocket::onReadyRead);
     }
-    if (!_socket->bind(endpoint, endpoint.port())) {
-        ++_dropped;
-        return;
-    }
-    _serverMode = true;
-    _closed = false;
+}
+
+void GameUdpSocket::ensureRetransmitTimer() {
     if (!_retransmitTimer) {
         _retransmitTimer = new QTimer(this);
         _retransmitTimer->setInterval(kRetransmitIntervalMs);
@@ -191,23 +188,26 @@ void GameUdpSocket::bindImpl(const HostAddress &endpoint) {
     }
 }
 
-void GameUdpSocket::connectToImpl(const HostAddress &endpoint) {
-    if (!_socket) {
-        _socket = new QUdpSocket(this);
-        connect(_socket, &QUdpSocket::readyRead, this, &GameUdpSocket::onReadyRead);
+bool GameUdpSocket::bindImpl(const HostAddress &endpoint) {
+    ensureSocket();
+    if (!_socket->bind(endpoint, endpoint.port())) {
+        ++_dropped;
+        return false;
     }
+    _serverMode = true;
+    _closed = false;
+    ensureRetransmitTimer();
+    return true;
+}
+
+bool GameUdpSocket::connectToImpl(const HostAddress &endpoint) {
+    ensureSocket();
     _peer = endpoint;
     _hasPeer = true;
     _serverMode = false;
     _closed = false;
-    if (!_retransmitTimer) {
-        _retransmitTimer = new QTimer(this);
-        _retransmitTimer->setInterval(kRetransmitIntervalMs);
-        connect(_retransmitTimer, &QTimer::timeout, this, &GameUdpSocket::onRetransmitTick);
-    }
-    if (!_retransmitTimer->isActive()) {
-        _retransmitTimer->start();
-    }
+    ensureRetransmitTimer();
+    return true;
 }
 
 void GameUdpSocket::setRelayImpl(bool relayMode, quint32 relaySessionId) {
@@ -254,7 +254,7 @@ void GameUdpSocket::sendToImpl(int sessionId, GameChannel ch, quint16 cmd,
         entry.packet = packet;
         entry.destination = destination;
         entry.deadlineMs = QDateTime::currentMSecsSinceEpoch() + kRetransmitIntervalMs;
-        cacheReliable(pendingKey(destination, packet.seq, wireSession), entry);
+        cacheReliable(ReliableKey{destination, packet.seq, wireSession}, entry);
     }
     sendDatagrams(packet, destination);
 }
@@ -278,25 +278,24 @@ void GameUdpSocket::sendBroadcastImpl(GameChannel ch, quint16 cmd, const QByteAr
             entry.packet = packet;
             entry.destination = destination;
             entry.deadlineMs = QDateTime::currentMSecsSinceEpoch() + kRetransmitIntervalMs;
-            cacheReliable(pendingKey(destination, packet.seq, 0), entry);
+            cacheReliable(ReliableKey{destination, packet.seq, 0}, entry);
         }
         sendDatagrams(packet, destination);
     }
 }
 
-
-void GameUdpSocket::cacheReliable(const quint64 key, const ReliableEntry &entry) {
+void GameUdpSocket::cacheReliable(const ReliableKey &key, const ReliableEntry &entry) {
     uncacheReliable(key);
     _reliableCache.insert(key, entry);
     _reliableOrder.push_back(key);
     while (_reliableCache.size() > kReliableCacheSize) {
-        const quint64 oldest = _reliableOrder.front();
+        const ReliableKey oldest = _reliableOrder.front();
         _reliableOrder.pop_front();
         _reliableCache.remove(oldest);
     }
 }
 
-void GameUdpSocket::uncacheReliable(const quint64 key) {
+void GameUdpSocket::uncacheReliable(const ReliableKey &key) {
     if (_reliableCache.remove(key) == 0) {
         return;
     }
@@ -341,7 +340,7 @@ void GameUdpSocket::onRetransmitTick() {
         return;
     }
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    QVector<quint64> expired;
+    QVector<ReliableKey> expired;
     for (auto it = _reliableCache.begin(); it != _reliableCache.end(); ++it) {
         if (it.value().deadlineMs <= now) {
             if (it.value().retransmitsDone < kMaxRetransmits) {
@@ -355,17 +354,19 @@ void GameUdpSocket::onRetransmitTick() {
             }
         }
     }
-    for (const quint64 key : expired) {
+    for (const ReliableKey &key : expired) {
         uncacheReliable(key);
         ++_dropped; // gave up after the initial send + kMaxRetransmits
     }
 }
 
 void GameUdpSocket::closeImpl(int sessionId) {
-    if (!_sessionToEndpoint.contains(sessionId)) {
+    const auto it = _sessionToEndpoint.constFind(sessionId);
+    if (it == _sessionToEndpoint.constEnd()) {
         return;
     }
-    _endpointToSession.remove(endpointKey(_sessionToEndpoint.take(sessionId)));
+    _endpointToSession.remove(endpointKey(it.value()));
+    _sessionToEndpoint.erase(it);
     emit sessionClosed(sessionId, GameCloseReason::Local);
 }
 
@@ -391,7 +392,6 @@ void GameUdpSocket::closeImpl() {
     }
 }
 
-
 void GameUdpSocket::onReadyRead() {
     if (!_socket) {
         return;
@@ -406,7 +406,7 @@ void GameUdpSocket::onReadyRead() {
         }
         GamePacket packet;
         if (!packet.fromBytes(datagram)) {
-            ++_dropped; // bad magic / version / CRC — dropped silently
+            ++_dropped; // bad magic / version / channel / CRC - dropped silently
             continue;
         }
         const HostAddress from(sender, senderPort);
@@ -414,7 +414,7 @@ void GameUdpSocket::onReadyRead() {
                 && packet.channel == static_cast<quint8>(GameChannel::Meta)
                 && packet.payload.size() == 4) {
             const quint32 ackedSeq = getU32be(packet.payload, 0);
-            uncacheReliable(pendingKey(from, ackedSeq, packet.session));
+            uncacheReliable(ReliableKey{from, ackedSeq, packet.session});
             ++_acks;
             continue;
         }
@@ -423,11 +423,11 @@ void GameUdpSocket::onReadyRead() {
 }
 
 void GameUdpSocket::bufferFragment(const GamePacket &pkt, const HostAddress &from) {
-    const quint64 key = (static_cast<quint64>(pkt.session) << 40)
-            | (static_cast<quint64>(pkt.channel) << 32) | pkt.seq;
+    const FragmentKey key{pkt.session, pkt.channel, pkt.seq};
     FragmentGroup &group = _pendingFragments[key];
     if (group.parts.isEmpty()) {
         group.sender = from;
+        group.first = pkt;
         if (_pendingFragments.size() > 64) {
             _pendingFragments.erase(_pendingFragments.begin());
         }
@@ -443,13 +443,10 @@ void GameUdpSocket::bufferFragment(const GamePacket &pkt, const HostAddress &fro
     }
     QVector<GamePacket> fragments;
     fragments.reserve(group.parts.size());
-    GamePacket first = pkt;
     for (quint16 index = 0; index <= group.lastIndex; ++index) {
-        GamePacket fragment = first;
+        GamePacket fragment = group.first;
         fragment.payload = group.parts.value(index);
-        fragment._fragmentIndex = index;
-        fragment._isFragment = true;
-        fragment._isLastFragment = (index == group.lastIndex);
+        fragment.setFragment(index, index == group.lastIndex);
         fragments.append(fragment);
     }
     const HostAddress sender = group.sender;
@@ -502,4 +499,3 @@ void GameUdpSocket::dispatchReceived(const GamePacket &pkt, const HostAddress &f
 }
 
 } // namespace QH
-

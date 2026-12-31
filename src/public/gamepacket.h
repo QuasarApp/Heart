@@ -18,19 +18,19 @@
 namespace QH {
 
 /**
- * @brief The GameChannel enum — the §3.4.3 channel semantics, frozen with
- *        the protocol v1 framing (docs/implementation-plans/03-04-01):
+ * @brief The GameChannel enum - the section 3.4.3 channel semantics,
+ *        frozen with the protocol v1 framing (docs/implementation-plans/03-04-01):
  *        the channel byte is at offset 3 of the datagram.
  */
 enum class GameChannel : quint8 {
     Snapshot = 0, //!< unreliable, in-order, latest-wins
     Input    = 1, //!< unreliable-ordered per session, held-state
-    Meta     = 2, //!< reliable (ack + ≤3 retransmits @50 ms), in-order
+    Meta     = 2, //!< reliable (ack + <=3 retransmits @50 ms), in-order
     Chat     = 3  //!< best-effort ordered
 };
 
 /**
- * @brief The GamePacket class is the §3.4.1 UDP game-channel framing
+ * @brief The GamePacket class is the section 3.4.1 UDP game-channel framing
  *        (issue #272, milestone M2, docs/implementation-plans/04-05):
  *
  * @code
@@ -57,18 +57,24 @@ enum class GameChannel : quint8 {
  * be self-referential. This matches the verified demo stand-in
  * (EcliptcaDemoMultiplayerP1, issue #268).
  *
- * `maxPayload()` is 1200 − 18 = **1182**: the fixed part of a datagram
+ * `maxPayload()` is 1200 - 18 = **1182**: the fixed part of a datagram
  * is 16 header bytes + 2 frag bytes. `split()` cuts a payload over that
  * budget into numbered fragments that all share the whole packet's
  * (session, channel, seq, cmd); `reassemble()` rebuilds it.
+ *
+ * The payload is the serialized `QH::PKG::AbstractData` (`toBytes()`);
+ * the cmd is its `QH_PACKAGE` hash16. Use `GameUdpSocket::sendData()`
+ * to build a packet from an AbstractData and `GamePacketParser` to
+ * rebuild one from a received packet, so the Heart `Package` header /
+ * hash validation is shared with the TCP path.
  */
 class HEARTSHARED_EXPORT GamePacket {
 public:
-    /// The §3.4.1 magic, "EC" @ offset 0.
+    /// The section 3.4.1 magic, "EC" @ offset 0.
     static constexpr quint16 Magic = 0x4543;
     /// The current protocol version @ offset 2.
     static constexpr quint8 Version = 1;
-    /// Relay-mode version (§3.9.5): version ≥ 2 carries relay semantics.
+    /// Relay-mode version (section 3.9.5): version >= 2 carries relay semantics.
     static constexpr quint8 RelayVersion = 2;
     /// The largest version `fromBytes()` accepts.
     static constexpr quint8 MaxVersion = RelayVersion;
@@ -81,7 +87,7 @@ public:
     static constexpr unsigned int fragFieldSize() { return 2; }
     /// The fixed part of a datagram: header + frag field.
     static constexpr unsigned int fixedSize() { return headerSize() + fragFieldSize(); }
-    /// MTU-safe payload budget: 1200 − 18 = 1182.
+    /// MTU-safe payload budget: 1200 - 18 = 1182.
     static constexpr unsigned int maxPayload() { return 1200 - fixedSize(); }
 
     quint16 magic = Magic;
@@ -105,8 +111,8 @@ public:
 
     /**
      * @brief fromBytes parses one datagram; rejects a bad magic, an
-     *        unsupported version, a short datagram or a CRC mismatch.
-     *        On failure *this is left unchanged.
+     *        unsupported version, an unknown channel, a short datagram
+     *        or a CRC mismatch. On failure *this is left unchanged.
      * @return true on success.
      */
     bool fromBytes(const QByteArray &in);
@@ -119,6 +125,24 @@ public:
 
     /// @brief isLastFragment true for the final fragment of a split.
     bool isLastFragment() const { return _isFragment && _isLastFragment; }
+
+    /**
+     * @brief setFragment marks this packet as fragment @a index of a
+     *        split, @a isLast for the final fragment. Used by split()
+     *        and by the reassembly buffer in GameUdpSocket.
+     */
+    void setFragment(quint16 index, bool isLast) {
+        _fragmentIndex = index;
+        _isFragment = true;
+        _isLastFragment = isLast;
+    }
+
+    /// @brief clearFragment marks this packet as a single (unfragmented) packet.
+    void clearFragment() {
+        _fragmentIndex = 0;
+        _isFragment = false;
+        _isLastFragment = false;
+    }
 
     /**
      * @brief split cuts `whole` into datagrams of at most `maxPayload()`
@@ -141,8 +165,6 @@ private:
     quint16 _fragmentIndex = 0;
     bool _isFragment = false;
     bool _isLastFragment = false;
-
-    friend class GameUdpSocket;
 };
 
 } // namespace QH

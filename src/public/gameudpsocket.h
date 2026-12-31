@@ -8,6 +8,7 @@
 #ifndef GAMEUDPSOCKET_H
 #define GAMEUDPSOCKET_H
 
+#include "async.h"
 #include "gamepacket.h"
 #include "heart_global.h"
 #include "hostaddress.h"
@@ -15,7 +16,6 @@
 #include <QHash>
 #include <QMap>
 #include <QMetaType>
-#include <QObject>
 #include <QThread>
 #include <list>
 
@@ -23,9 +23,12 @@ class QUdpSocket;
 class QTimer;
 
 namespace QH {
+namespace PKG {
+class AbstractData;
+} // namespace PKG
 
 /**
- * @brief The GameCloseReason enum — why a GameUdpSocket session closed.
+ * @brief The GameCloseReason enum - why a GameUdpSocket session closed.
  */
 enum class GameCloseReason : quint8 {
     PeerClosed = 0, //!< the peer closed the session cleanly
@@ -38,26 +41,33 @@ enum class GameCloseReason : quint8 {
  * @brief The GameUdpSocket class is the HEART UDP transport of
  *        docs/implementation-plans/04-05 (issue #272, milestone M2):
  *        `QH::GamePacket` framing over one `QUdpSocket`, per-(session,
- *        channel) sequencing, fragmentation/reassembly, and §3.4.3
- *        QoS — only the Meta channel is reliable (ack + ≤3 retransmits
- *        @50 ms, LRU-256 send cache); Snapshot/Input/Chat are
- *        fire-and-forget with in-order, latest-wins delivery.
+ *        channel) sequencing, fragmentation/reassembly, and section
+ *        3.4.3 QoS - only the Meta channel is reliable (ack + <=3
+ *        retransmits @50 ms, LRU-256 send cache); Snapshot/Input/Chat
+ *        are fire-and-forget with in-order, latest-wins delivery.
  *
- * Threading: pass the IO thread to the constructor (the
- * `QH::Async` thread pattern). The socket lives on that thread; the
- * public API is safe to call from any thread (bool-returning methods
- * dispatch with a blocking queued call, sends with a queued call),
- * so the world tick never blocks on the network (R1). With no
- * thread, everything runs on the calling thread.
+ * Threading follows the Heart `QH::Async` pattern used by DataSender
+ * and AsyncLauncher: the socket lives on the caller-provided IO
+ * thread and every public state-changing call is dispatched through
+ * `Async::asyncLauncher()` (awaiting for the bool-returning
+ * bind/connectTo, fire-and-forget for sends), so the world tick never
+ * blocks on the network. With no thread, everything runs on the
+ * calling thread. Getters are plain reads, as with AbstractNode.
  *
- * Session model: `bind()` is the server side — the first datagram
+ * Session model: `bind()` is the server side - the first datagram
  * from an unknown endpoint opens a session (the packet's own session
  * id when non-zero, else the next free id from 1). `connectTo()` is
  * the client side: the peer endpoint is remembered and packets are
  * sent with the local session id (`setLocalSessionId`, default 1).
  * `sendBroadcast()` sends session-0 datagrams to every known session.
+ *
+ * Sending an `AbstractData` goes through
+ * `AbstractData::toPackage()` (the same conversion
+ * `AbstractNode::sendData()` uses), so the payload is the serialized
+ * data and the cmd is its `QH_PACKAGE` hash16; the raw-byte overloads
+ * take the already-serialized payload and cmd explicitly.
  */
-class HEARTSHARED_EXPORT GameUdpSocket : public QObject {
+class HEARTSHARED_EXPORT GameUdpSocket : public Async {
     Q_OBJECT
 public:
     /// Retransmits per reliable message (initial send + these).
@@ -85,12 +95,20 @@ public:
     /// Broadcast one packet with an explicit `cmd` to all known sessions.
     void sendBroadcast(GameChannel ch, quint16 cmd, const QByteArray &payload);
 
+    /// Send `data` on `ch` to `sessionId` via `AbstractData::toPackage()`.
+    /// @return the package hash, or 0 when the data cannot be converted
+    ///         or the socket is not running.
+    unsigned int sendData(const PKG::AbstractData *data, int sessionId, GameChannel ch);
+    /// Broadcast `data` on `ch` via `AbstractData::toPackage()`.
+    /// @return the package hash, or 0 on failure.
+    unsigned int sendData(const PKG::AbstractData *data, GameChannel ch);
+
     /// Close one session (emits `sessionClosed` with `Local`).
     void close(int sessionId);
     /// Close the socket and all sessions.
     void close();
 
-    /// Relay mode (§3.9.5, M9): outgoing packets then use version 2
+    /// Relay mode (section 3.9.5, M9): outgoing packets then use version 2
     /// and `relaySessionId` in the session field. The relay proxying
     /// itself is M9; this only carries the mode state.
     void setRelay(bool relayMode, quint32 relaySessionId);
@@ -115,6 +133,20 @@ signals:
     void sessionClosed(int sessionId, QH::GameCloseReason reason);
 
 private:
+    // Key of the reliable send cache: (destination, seq, session).
+    // HostAddress::toString() includes the port, so the key is
+    // unambiguous (QH::qHash(HostAddress) drops the port for
+    // non-localhost addresses and cannot be used here).
+    struct ReliableKey {
+        HostAddress destination;
+        quint32 seq = 0;
+        quint32 session = 0;
+        bool operator==(const ReliableKey &other) const {
+            return destination == other.destination && seq == other.seq
+                    && session == other.session;
+        }
+    };
+
     struct ReliableEntry {
         GamePacket packet; //!< the whole (unfragmented) packet
         HostAddress destination;
@@ -122,15 +154,26 @@ private:
         qint64 deadlineMs = 0;
     };
 
+    // Key of a partially reassembled message: (session, channel, seq).
+    struct FragmentKey {
+        quint32 session = 0;
+        quint8 channel = 0;
+        quint32 seq = 0;
+        bool operator==(const FragmentKey &other) const {
+            return session == other.session && channel == other.channel && seq == other.seq;
+        }
+    };
+
     struct FragmentGroup {
         HostAddress sender;
+        GamePacket first; //!< template fragment, keeps (session, channel, seq, cmd)
         quint16 lastIndex = 0; //!< valid when haveLast
         bool haveLast = false;
         QHash<quint16, QByteArray> parts;
     };
 
-    void bindImpl(const HostAddress &endpoint);
-    void connectToImpl(const HostAddress &endpoint);
+    bool bindImpl(const HostAddress &endpoint);
+    bool connectToImpl(const HostAddress &endpoint);
     void sendToImpl(int sessionId, GameChannel ch, quint16 cmd, const QByteArray &payload);
     void sendBroadcastImpl(GameChannel ch, quint16 cmd, const QByteArray &payload);
     void closeImpl(int sessionId);
@@ -138,16 +181,20 @@ private:
     void setRelayImpl(bool relayMode, quint32 relaySessionId);
     void setLocalSessionIdImpl(int sessionId);
 
+    void ensureSocket();
+    void ensureRetransmitTimer();
     void onReadyRead();
     void onRetransmitTick();
-    void cacheReliable(const quint64 key, const ReliableEntry &entry);
-    void uncacheReliable(const quint64 key);
+    void cacheReliable(const ReliableKey &key, const ReliableEntry &entry);
+    void uncacheReliable(const ReliableKey &key);
     bool sendDatagrams(const GamePacket &packet, const HostAddress &destination);
     void dispatchReceived(const GamePacket &pkt, const HostAddress &from);
     void bufferFragment(const GamePacket &pkt, const HostAddress &from);
     void sendAck(const HostAddress &to, quint32 ackedSeq, quint32 session);
-    static quint64 pendingKey(const HostAddress &destination, quint32 seq, quint32 session);
     static quint64 sessionChannelKey(quint32 session, GameChannel ch);
+    static QString endpointKey(const HostAddress &address) { return address.toString(); }
+    friend uint qHash(const ReliableKey &key);
+    friend uint qHash(const FragmentKey &key);
 
     QUdpSocket *_socket = nullptr;
     QTimer *_retransmitTimer = nullptr;
@@ -158,14 +205,14 @@ private:
     int _localSessionId = 1;
     HostAddress _peer; //!< client side: the remembered peer endpoint
     bool _hasPeer = false;
-    QMap<quint64, int> _endpointToSession;
+    QHash<QString, int> _endpointToSession; //!< key: HostAddress::toString()
     QMap<int, HostAddress> _sessionToEndpoint;
     int _nextSessionId = 1;
     QMap<quint64, quint32> _sendSeq; //!< key: sessionChannelKey(session, ch)
     QMap<quint64, quint32> _lastReceivedSeq;
-    QMap<quint64, ReliableEntry> _reliableCache; //!< reliable send cache
-    std::list<quint64> _reliableOrder; //!< LRU insertion order of _reliableCache
-    QMap<quint64, FragmentGroup> _pendingFragments; //!< key: (session, channel, seq)
+    QHash<ReliableKey, ReliableEntry> _reliableCache; //!< reliable send cache
+    std::list<ReliableKey> _reliableOrder; //!< LRU insertion order of _reliableCache
+    QHash<FragmentKey, FragmentGroup> _pendingFragments;
     quint64 _dropped = 0;
     quint64 _retransmits = 0;
     quint64 _acks = 0;
@@ -176,4 +223,3 @@ private:
 Q_DECLARE_METATYPE(QH::GameCloseReason)
 
 #endif // GAMEUDPSOCKET_H
-

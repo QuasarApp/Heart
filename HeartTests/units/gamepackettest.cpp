@@ -15,6 +15,7 @@
 
 #include <QDeadlineTimer>
 #include <QElapsedTimer>
+#include <QThread>
 
 namespace {
 
@@ -136,20 +137,24 @@ void parserTest() {
     parser.registerPackageType<TestPackage>();
     QVERIFY(parser.isRegistered(TestPackage::command()));
 
+    QVERIFY(parser.checkCommand(TestPackage::command()));
+    QVERIFY(parser.genPackage(TestPackage::command()) != nullptr);
+    QVERIFY(parser.genPackage(quint16(0x00FF)) == nullptr);
+
     TestPackage original;
     original.text = QStringLiteral("round-trip");
-    const auto packet = makePacket(2, 1, 0, static_cast<quint16>(TestPackage::command()),
-                                   original.toBytes());
-    QH::PKG::AbstractData *parsed = nullptr;
+    QH::Package package;
+    QVERIFY(original.toPackage(package, QH::DistVersion{}));
+    const auto packet = makePacket(2, 1, 0, package.hdr.command, package.data);
+    QSharedPointer<QH::PKG::AbstractData> parsed;
     QVERIFY(parser.parse(packet, parsed));
     QVERIFY(parsed != nullptr);
     QCOMPARE(parsed->toBytes(), original.toBytes());
-    delete parsed;
 
     const auto unknown = makePacket(2, 1, 1, quint16(0x00FF), QByteArray());
-    parsed = reinterpret_cast<QH::PKG::AbstractData *>(0x1); // must be reset to nullptr
+    parsed = QSharedPointer<QH::PKG::AbstractData>(new TestPackage());
     QVERIFY(!parser.parse(unknown, parsed));
-    QVERIFY(parsed == nullptr);
+    QVERIFY(parsed.isNull());
     QCOMPARE(parser.unknownCommandCount(), quint64(1));
 }
 
@@ -199,6 +204,23 @@ void socketTest() {
     server.sendBroadcast(QH::GameChannel::Chat, quint16(55), QByteArray("all"));
     QVERIFY(waitUntil([&] { return clientGot == QByteArray("all"); }));
 
+    // sendData() carries an AbstractData through toPackage(): the server
+    // parses it back with GamePacketParser on the received cmd/payload.
+    QH::GamePacketParser parser;
+    parser.registerPackageType<TestPackage>();
+    QString serverText;
+    QObject::connect(&server, &QH::GameUdpSocket::packetReceived,
+                     [&](int, QH::GameChannel, const QH::GamePacket &pkt) {
+                         QSharedPointer<QH::PKG::AbstractData> data;
+                         if (parser.parse(pkt, data)) {
+                             serverText = static_cast<TestPackage *>(data.data())->text;
+                         }
+                     });
+    TestPackage sent;
+    sent.text = QStringLiteral("via-sendData");
+    QVERIFY(client.sendData(&sent, 1, QH::GameChannel::Chat) != 0u);
+    QVERIFY(waitUntil([&] { return serverText == QStringLiteral("via-sendData"); }));
+
     server.close(1);
     client.close();
     server.close();
@@ -206,10 +228,44 @@ void socketTest() {
 
 } // namespace
 
+void threadTest() {
+    // The Async dispatch: sockets live on their own IO threads, the
+    // calls below come from the main thread and must be forwarded.
+    QThread serverThread;
+    QThread clientThread;
+    serverThread.start();
+    clientThread.start();
+
+    {
+        QH::GameUdpSocket server(&serverThread);
+        QH::GameUdpSocket client(&clientThread);
+        QVERIFY(server.bind(QH::HostAddress(TEST_LOCAL_HOST, TEST_PORT + 22)));
+        QVERIFY(client.connectTo(QH::HostAddress(TEST_LOCAL_HOST, TEST_PORT + 22)));
+
+        QByteArray serverGot;
+        QObject::connect(&server, &QH::GameUdpSocket::packetReceived,
+                         [&](int, QH::GameChannel, const QH::GamePacket &pkt) {
+                             serverGot = pkt.payload;
+                         });
+        client.sendTo(1, QH::GameChannel::Input, quint16(77), QByteArray("threaded"));
+        QVERIFY(waitUntil([&] { return serverGot == QByteArray("threaded"); }));
+
+        server.close();
+        client.close();
+        // Sockets are destroyed (closing on their IO threads) before
+        // the threads stop, as with any Async-based Heart object.
+    }
+    serverThread.quit();
+    clientThread.quit();
+    QVERIFY(serverThread.wait(3000));
+    QVERIFY(clientThread.wait(3000));
+}
+
 void GamePacketTest::test() {
     roundTripTest();
     fragmentationTest();
     parserTest();
     socketTest();
+    threadTest();
 }
 

@@ -38,6 +38,12 @@ namespace QH {
 Async::Async(QThread *thread):
     QObject() {
 
+    // asyncHandler() takes bool* endOfWork/resultOfWork pointers;
+    // without a runtime registration QMetaObject::invokeMethod()
+    // refuses the await form of asyncLauncher() ("Unable to handle
+    // unregistered datatype 'bool*'").
+    qRegisterMetaType<bool*>();
+
     threadAnalize(thread);
     if (thread)
         moveToThread(thread);

@@ -9,6 +9,7 @@
 #define ASYNC_H
 #include <QObject>
 #include <functional>
+#include "atomicmetatypes.h"
 #include "config.h"
 #include "heart_global.h"
 

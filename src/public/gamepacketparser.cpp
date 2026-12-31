@@ -17,44 +17,53 @@ GamePacketParser::GamePacketParser(QObject *parent) : QObject(parent) {
 
 void GamePacketParser::registerCommand(quint16 cmd, Factory factory) {
     if (factory) {
-        _factories.insert(cmd, std::move(factory));
+        _registeredTypes.insert(cmd, std::move(factory));
     }
 }
 
-bool GamePacketParser::isRegistered(quint16 cmd) const {
-    return _factories.contains(cmd);
+QSharedPointer<PKG::AbstractData> GamePacketParser::genPackage(unsigned short cmd) const {
+    return QSharedPointer<PKG::AbstractData>(_registeredTypes.value(cmd, []() { return nullptr; })());
 }
 
-bool GamePacketParser::parse(const GamePacket &pkt, PKG::AbstractData *&out) const {
-    out = nullptr;
-    const auto it = _factories.constFind(pkt.cmd);
-    if (it == _factories.constEnd()) {
+bool GamePacketParser::checkCommand(unsigned short cmd) const {
+    return _registeredTypes.contains(cmd);
+}
+
+const PacksMap &GamePacketParser::registeredTypes() const {
+    return _registeredTypes;
+}
+
+const PackagesVersionData &GamePacketParser::multiVersionPackages() const {
+    return _multiVersionPackages;
+}
+
+bool GamePacketParser::parse(const GamePacket &pkt, QSharedPointer<PKG::AbstractData> &out) const {
+    out.reset();
+
+    // Rebuild the Heart Package the TCP path would have received: the
+    // datagram carries only the payload, the header (command, size and
+    // calcHash) is recomputed and validated by Package::isValid().
+    Package package;
+    package.data = pkt.payload;
+    package.hdr.command = pkt.cmd;
+    package.hdr.size = static_cast<unsigned int>(pkt.payload.size());
+    package.hdr.hash = package.calcHash();
+    if (!package.isValid()) {
+        return false;
+    }
+
+    auto data = genPackage(pkt.cmd);
+    if (!data) {
         ++_unknownCommandCount;
         return false;
     }
-    PKG::AbstractData *data = it.value()();
-    if (!data) {
-        return false;
-    }
-    Package package;
-    package.data = pkt.payload;
+
     data->fromPackage(package);
     if (!data->isValid()) {
-        delete data;
         return false;
     }
-    out = data;
-    return true;
-}
 
-bool GamePacketParser::parse(const GamePacket &pkt,
-                             QSharedPointer<PKG::AbstractData> &out) const {
-    out.reset();
-    PKG::AbstractData *raw = nullptr;
-    if (!parse(pkt, raw)) {
-        return false;
-    }
-    out.reset(raw);
+    out = data;
     return true;
 }
 
