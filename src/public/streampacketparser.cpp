@@ -5,20 +5,20 @@
  * of this license document, but changing it is not allowed.
  */
 
-#include "gamepacketparser.h"
+#include "streampacketparser.h"
 
 #include <abstractdata.h>
 #include <package.h>
 
 namespace QH {
 
-GamePacketParser::GamePacketParser(QObject *parent) : iParser(nullptr) {
+StreamPacketParser::StreamPacketParser(QObject *parent) : iParser(nullptr) {
     if (parent) {
         setParent(parent);
     }
 }
 
-ParserResult GamePacketParser::parsePackage(const QSharedPointer<PKG::AbstractData> &pkg,
+ParserResult StreamPacketParser::parsePackage(const QSharedPointer<PKG::AbstractData> &pkg,
                                            const Header &pkgHeader,
                                            AbstractNodeInfo * /*sender*/) {
     // The UDP path has no TCP sender; validation is all this parser
@@ -31,27 +31,27 @@ ParserResult GamePacketParser::parsePackage(const QSharedPointer<PKG::AbstractDa
     return ParserResult::Processed;
 }
 
-int GamePacketParser::version() const {
-    return GamePacket::Version;
+int StreamPacketParser::version() const {
+    return StreamPacket::Version;
 }
 
-QString GamePacketParser::parserId() const {
-    return QStringLiteral("GamePacketParser");
+QString StreamPacketParser::parserId() const {
+    return QStringLiteral("StreamPacketParser");
 }
 
-unsigned int GamePacketParser::sendData(const PKG::AbstractData * /*resp*/,
+unsigned int StreamPacketParser::sendData(const PKG::AbstractData * /*resp*/,
                                          const HostAddress & /*address*/,
                                          const Header * /*req*/) const {
     return 0;
 }
 
-unsigned int GamePacketParser::sendData(const PKG::AbstractData * /*resp*/,
+unsigned int StreamPacketParser::sendData(const PKG::AbstractData * /*resp*/,
                                         const AbstractNodeInfo * /*node*/,
                                         const Header * /*req*/) const {
     return 0;
 }
 
-bool GamePacketParser::parse(const GamePacket &pkt, QSharedPointer<PKG::AbstractData> &out) {
+bool StreamPacketParser::parse(const StreamPacket &pkt, QSharedPointer<PKG::AbstractData> &out) {
     out.reset();
 
     // Rebuild the Heart Package the TCP path would have received: the

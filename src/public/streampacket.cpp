@@ -5,7 +5,7 @@
  * of this license document, but changing it is not allowed.
  */
 
-#include "gamepacket.h"
+#include "streampacket.h"
 
 #include <crc/crchash.h>
 
@@ -33,14 +33,14 @@ quint32 getU32(const QByteArray &data, int offset) {
 }
 
 /// CRC over bytes [2, headerSize()+payloadSize) with the CRC field zeroed
-/// (the frag tail is excluded - see the GamePacket class doc).
+/// (the frag tail is excluded - see the StreamPacket class doc).
 quint16 calcCrc(const QByteArray &datagram) {
     QByteArray check = datagram;
     check[14] = '\0';
     check[15] = '\0';
     // Hash bytes [2, headerSize()+payloadSize): the whole datagram
     // minus the magic (2) and the frag tail.
-    const int length = datagram.size() - 2 - static_cast<int>(GamePacket::fragFieldSize());
+    const int length = datagram.size() - 2 - static_cast<int>(StreamPacket::fragFieldSize());
     return static_cast<quint16>(qa_common::hash16(check.constData() + 2, length));
 }
 
@@ -50,44 +50,44 @@ quint16 calcCrc(const QByteArray &datagram) {
 // HEARTSHARED_EXPORT (Q_DECL_IMPORT) class suppresses the C++17 implicit
 // inline definition, so an odr-use (e.g. QCOMPARE on Magic) in a consumer
 // TU needs a real definition exported from libHeart (undefined reference
-// to __imp__ZN2QH10GamePacket5MagicE on MinGw otherwise).
-constexpr quint16 GamePacket::Magic;
-constexpr quint8 GamePacket::Version;
-constexpr quint8 GamePacket::RelayVersion;
-constexpr quint8 GamePacket::MaxVersion;
-constexpr quint16 GamePacket::AckCmd;
+// to __imp__ZN2QH10StreamPacket5MagicE on MinGw otherwise).
+constexpr quint16 StreamPacket::Magic;
+constexpr quint8 StreamPacket::Version;
+constexpr quint8 StreamPacket::RelayVersion;
+constexpr quint8 StreamPacket::MaxVersion;
+constexpr quint16 StreamPacket::AckCmd;
 
-bool GamePacket::isValid() const {
+bool StreamPacket::isValid() const {
     return magic == Magic && version >= 1 && version <= MaxVersion
-            && channel <= static_cast<quint8>(GameChannel::Chat);
+            && channel <= static_cast<quint8>(StreamChannel::Chat);
 }
 
-QDataStream &GamePacket::toStream(QDataStream &stream) const {
+QDataStream &StreamPacket::toStream(QDataStream &stream) const {
     const QByteArray datagram = serialize();
     stream.writeRawData(datagram.constData(), datagram.size());
     return stream;
 }
 
-QDataStream &GamePacket::fromStream(QDataStream &stream) {
+QDataStream &StreamPacket::fromStream(QDataStream &stream) {
     // A datagram is a whole device, not a field inside a larger stream:
     // consume everything the stream still has.
     if (!stream.device()) {
         return stream;
     }
-    GamePacket parsed;
+    StreamPacket parsed;
     if (parseDatagram(stream.device()->readAll(), parsed)) {
         *this = parsed;
     } else {
         // StreamBase::fromBytes() asserts isValid() after fromStream(),
         // so a rejected datagram falls back to a default (valid) packet
-        // here; the strict GamePacket::fromBytes() is the API that
+        // here; the strict StreamPacket::fromBytes() is the API that
         // reports rejection.
-        *this = GamePacket();
+        *this = StreamPacket();
     }
     return stream;
 }
 
-QByteArray GamePacket::serialize() const {
+QByteArray StreamPacket::serialize() const {
     QByteArray out(static_cast<int>(fixedSize()) + payload.size(), '\0');
     putU16(out, 0, magic);
     out[2] = static_cast<char>(version);
@@ -107,8 +107,8 @@ QByteArray GamePacket::serialize() const {
     return out;
 }
 
-bool GamePacket::fromBytes(const QByteArray &in) {
-    GamePacket parsed;
+bool StreamPacket::fromBytes(const QByteArray &in) {
+    StreamPacket parsed;
     if (!parseDatagram(in, parsed)) {
         return false;
     }
@@ -116,7 +116,7 @@ bool GamePacket::fromBytes(const QByteArray &in) {
     return true;
 }
 
-bool GamePacket::parseDatagram(const QByteArray &in, GamePacket &out) {
+bool StreamPacket::parseDatagram(const QByteArray &in, StreamPacket &out) {
     if (in.size() < static_cast<int>(fixedSize())) {
         return false;
     }
@@ -128,7 +128,7 @@ bool GamePacket::parseDatagram(const QByteArray &in, GamePacket &out) {
         return false;
     }
     const quint8 channel = static_cast<quint8>(in[3]);
-    if (channel > static_cast<quint8>(GameChannel::Chat)) {
+    if (channel > static_cast<quint8>(StreamChannel::Chat)) {
         return false;
     }
     if (getU16(in, 14) != calcCrc(in)) {
@@ -149,7 +149,7 @@ bool GamePacket::parseDatagram(const QByteArray &in, GamePacket &out) {
         isLast = (frag & 1) != 0;
         index = static_cast<quint16>((frag >> 1) - 1);
     }
-    GamePacket parsed;
+    StreamPacket parsed;
     parsed.magic = getU16(in, 0);
     parsed.version = version;
     parsed.channel = channel;
@@ -166,10 +166,10 @@ bool GamePacket::parseDatagram(const QByteArray &in, GamePacket &out) {
     return true;
 }
 
-QVector<GamePacket> GamePacket::split(const GamePacket &whole) {
-    QVector<GamePacket> result;
+QVector<StreamPacket> StreamPacket::split(const StreamPacket &whole) {
+    QVector<StreamPacket> result;
     if (whole.payload.size() <= static_cast<int>(maxPayload())) {
-        GamePacket single = whole;
+        StreamPacket single = whole;
         single.clearFragment();
         result.append(single);
         return result;
@@ -178,7 +178,7 @@ QVector<GamePacket> GamePacket::split(const GamePacket &whole) {
             / static_cast<int>(maxPayload());
     result.reserve(count);
     for (int index = 0; index < count; ++index) {
-        GamePacket fragment = whole;
+        StreamPacket fragment = whole;
         const int offset = index * static_cast<int>(maxPayload());
         fragment.payload = whole.payload.mid(offset, static_cast<int>(maxPayload()));
         fragment.setFragment(static_cast<quint16>(index), index == count - 1);
@@ -187,7 +187,7 @@ QVector<GamePacket> GamePacket::split(const GamePacket &whole) {
     return result;
 }
 
-bool GamePacket::reassemble(const QVector<GamePacket> &fragments, GamePacket &out) {
+bool StreamPacket::reassemble(const QVector<StreamPacket> &fragments, StreamPacket &out) {
     if (fragments.isEmpty()) {
         return false;
     }
@@ -196,13 +196,13 @@ bool GamePacket::reassemble(const QVector<GamePacket> &fragments, GamePacket &ou
         out.clearFragment();
         return true;
     }
-    const GamePacket &first = fragments.first();
+    const StreamPacket &first = fragments.first();
     if (!first.isFragment()) {
         return false;
     }
     // The count is defined by the fragment flagged last.
     quint16 count = 0;
-    for (const GamePacket &fragment : fragments) {
+    for (const StreamPacket &fragment : fragments) {
         if (fragment.isLastFragment()) {
             count = static_cast<quint16>(fragment.fragmentIndex() + 1);
         }
@@ -212,7 +212,7 @@ bool GamePacket::reassemble(const QVector<GamePacket> &fragments, GamePacket &ou
     }
     QVector<QByteArray> parts(count);
     QVector<bool> seen(count, false);
-    for (const GamePacket &fragment : fragments) {
+    for (const StreamPacket &fragment : fragments) {
         if (!fragment.isFragment()
                 || fragment.session != first.session || fragment.channel != first.channel
                 || fragment.version != first.version || fragment.payloadCommand != first.payloadCommand
@@ -232,7 +232,7 @@ bool GamePacket::reassemble(const QVector<GamePacket> &fragments, GamePacket &ou
             return false;
         }
     }
-    GamePacket whole = first;
+    StreamPacket whole = first;
     whole.payload.clear();
     for (const QByteArray &part : parts) {
         whole.payload.append(part);

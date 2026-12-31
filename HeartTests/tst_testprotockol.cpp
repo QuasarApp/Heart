@@ -13,7 +13,7 @@
 #include <bigdatatest.h>
 #include <upgradedatabasetest.h>
 #include <multiversiontest.h>
-#include <gamepackettest.h>
+#include <streampackettest.h>
 
 #define TestCase(name, testClass) \
     void name() { \
@@ -37,7 +37,7 @@ private slots:
 
     TestCase(upgradeDataBaseTest, UpgradeDataBaseTest)
     TestCase(multiVersionTest, MultiVersionTest)
-    TestCase(gamePacketTest, GamePacketTest)
+    TestCase(streamPacketTest, StreamPacketTest)
 
 
     // END TEST CASES

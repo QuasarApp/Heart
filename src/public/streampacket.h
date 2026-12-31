@@ -5,8 +5,8 @@
  * of this license document, but changing it is not allowed.
  */
 
-#ifndef GAMEPACKET_H
-#define GAMEPACKET_H
+#ifndef STREAMPACKET_H
+#define STREAMPACKET_H
 
 #include "abstractdata.h"
 #include "heart_global.h"
@@ -19,11 +19,11 @@
 namespace QH {
 
 /**
- * @brief The GameChannel enum - the section 3.4.3 channel semantics,
+ * @brief The StreamChannel enum - the section 3.4.3 channel semantics,
  *        frozen with the protocol v1 framing (docs/implementation-plans/03-04-01):
  *        the channel byte is at offset 3 of the datagram.
  */
-enum class GameChannel : quint8 {
+enum class StreamChannel : quint8 {
     Snapshot = 0, //!< unreliable, in-order, latest-wins
     Input    = 1, //!< unreliable-ordered per session, held-state
     Meta     = 2, //!< reliable (ack + <=3 retransmits @50 ms), in-order
@@ -31,14 +31,14 @@ enum class GameChannel : quint8 {
 };
 
 /**
- * @brief The GamePacket class is the section 3.4.1 UDP game-channel framing
+ * @brief The StreamPacket class is the section 3.4.1 UDP stream-channel framing
  *        (issue #272, milestone M2, docs/implementation-plans/04-05):
  *
  * @code
  * offset size  field
  * 0      2     magic        0x4543 ("EC")
  * 2      1     version      protocol version (currently 1, 2 = relay)
- * 3      1     channel      QH::GameChannel
+ * 3      1     channel      QH::StreamChannel
  * 4      4     session      32-bit session id (0 = server->all broadcast)
  * 8      4     seq          per-(session,channel) 32-bit sequence
  * 12     2     cmd          package command = QH_PACKAGE hash16
@@ -64,17 +64,17 @@ enum class GameChannel : quint8 {
  * (session, channel, seq, cmd); `reassemble()` rebuilds it.
  *
  * The payload is the serialized `QH::PKG::AbstractData` (`toBytes()`);
- * the cmd is its `QH_PACKAGE` hash16. Use `GameUdpSocket::sendData()`
- * to build a packet from an AbstractData and `GamePacketParser` to
+ * the cmd is its `QH_PACKAGE` hash16. Use `StreamUdpSocket::sendData()`
+ * to build a packet from an AbstractData and `StreamPacketParser` to
  * rebuild one from a received packet, so the Heart `Package` header /
  * hash validation is shared with the TCP path.
  *
- * GamePacket derives from `QH::PKG::AbstractData` (and therefore
+ * StreamPacket derives from `QH::PKG::AbstractData` (and therefore
  * `QH::StreamBase`): `toBytes()` / `fromBytes()` (the `StreamBase`
  * interface) serialize the datagram, with `fromStream()` /
  * `toStream()` writing the fixed binary layout above through raw
  * reads/writes (not the typed `QDataStream` operators, which would
- * add length prefixes and break the framing). `QH_PACKAGE("GamePacket")`
+ * add length prefixes and break the framing). `QH_PACKAGE("StreamPacket")`
  * supplies the AbstractData command interface; `payloadCommand` is the
  * application package command carried at wire offset 12. The strict
  * `fromBytes(const QByteArray &)` below hides `StreamBase::fromBytes`
@@ -82,8 +82,8 @@ enum class GameChannel : quint8 {
  * datagram instead of asserting, which is what the UDP receive path
  * needs.
  */
-class HEARTSHARED_EXPORT GamePacket : public PKG::AbstractData {
-    QH_PACKAGE("GamePacket")
+class HEARTSHARED_EXPORT StreamPacket : public PKG::AbstractData {
+    QH_PACKAGE("StreamPacket")
 public:
     /// The section 3.4.1 magic, "EC" @ offset 0.
     static constexpr quint16 Magic = 0x4543;
@@ -107,14 +107,14 @@ public:
 
     quint16 magic = Magic;
     quint8 version = Version;
-    quint8 channel = 0; //!< QH::GameChannel
+    quint8 channel = 0; //!< QH::StreamChannel
     quint32 session = 0;
     quint32 seq = 0;
     quint16 payloadCommand = 0; //!< application package command (wire offset 12)
     quint16 crc = 0;
     QByteArray payload;
 
-    GamePacket() = default;
+    StreamPacket() = default;
 
     /**
      * @brief isValid true when the header fields hold a plausible
@@ -146,7 +146,7 @@ public:
     /**
      * @brief setFragment marks this packet as fragment @a index of a
      *        split, @a isLast for the final fragment. Used by split()
-     *        and by the reassembly buffer in GameUdpSocket.
+     *        and by the reassembly buffer in StreamUdpSocket.
      */
     void setFragment(quint16 index, bool isLast) {
         _fragmentIndex = index;
@@ -167,7 +167,7 @@ public:
      *        A payload that already fits yields a single (unfragmented)
      *        packet.
      */
-    static QVector<GamePacket> split(const GamePacket &whole);
+    static QVector<StreamPacket> split(const StreamPacket &whole);
 
     /**
      * @brief reassemble rebuilds the whole packet from its fragments:
@@ -176,7 +176,7 @@ public:
      *        flagged last (whose index defines the fragment count).
      * @return true on success (*out is the whole packet).
      */
-    static bool reassemble(const QVector<GamePacket> &fragments, GamePacket &out);
+    static bool reassemble(const QVector<StreamPacket> &fragments, StreamPacket &out);
 
 protected:
     // StreamBase interface: the fixed binary layout above, written as
@@ -190,7 +190,7 @@ private:
     /// @brief serialize builds the wire datagram (CRC computed).
     QByteArray serialize() const;
     /// @brief parseDatagram fills @a out from one datagram, or returns false.
-    static bool parseDatagram(const QByteArray &in, GamePacket &out);
+    static bool parseDatagram(const QByteArray &in, StreamPacket &out);
 
     quint16 _fragmentIndex = 0;
     bool _isFragment = false;
@@ -199,6 +199,6 @@ private:
 
 } // namespace QH
 
-Q_DECLARE_METATYPE(QH::GamePacket)
+Q_DECLARE_METATYPE(QH::StreamPacket)
 
-#endif // GAMEPACKET_H
+#endif // STREAMPACKET_H

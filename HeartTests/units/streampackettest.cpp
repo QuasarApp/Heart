@@ -5,12 +5,12 @@
  * of this license document, but changing it is not allowed.
  */
 
-#include "gamepackettest.h"
+#include "streampackettest.h"
 
 #include <abstractdata.h>
-#include <gamepacket.h>
-#include <gamepacketparser.h>
-#include <gameudpsocket.h>
+#include <streampacket.h>
+#include <streampacketparser.h>
+#include <streamudpsocket.h>
 #include <hostaddress.h>
 #include <multiversiondata.h>
 
@@ -21,7 +21,7 @@
 namespace {
 
 class TestPackage : public QH::PKG::AbstractData {
-    QH_PACKAGE("GamePacketTestPackage")
+    QH_PACKAGE("StreamPacketTestPackage")
 public:
     QString text;
 
@@ -40,7 +40,7 @@ protected:
 // (0:0) on send would pick no serializer and drop the payload, so the
 // UDP path must send this at its latest supported version instead.
 class MultiVersionTestPackage : public QH::PKG::MultiversionData {
-    QH_PACKAGE("GamePacketTestMultiVersionPackage")
+    QH_PACKAGE("StreamPacketTestMultiVersionPackage")
 public:
     int v1 = 0;
     int v2 = 0;
@@ -90,9 +90,9 @@ bool waitUntil(const std::function<bool()> &predicate, int timeoutMs = 3000) {
     return predicate();
 }
 
-QH::GamePacket makePacket(quint8 channel, quint32 session, quint32 seq, quint16 cmd,
+QH::StreamPacket makePacket(quint8 channel, quint32 session, quint32 seq, quint16 cmd,
                           const QByteArray &payload) {
-    QH::GamePacket packet;
+    QH::StreamPacket packet;
     packet.channel = channel;
     packet.session = session;
     packet.seq = seq;
@@ -102,19 +102,19 @@ QH::GamePacket makePacket(quint8 channel, quint32 session, quint32 seq, quint16 
 }
 
 void roundTripTest() {
-    QCOMPARE(QH::GamePacket::Magic, quint16(0x4543));
-    QCOMPARE(QH::GamePacket::headerSize(), 16u);
-    QCOMPARE(QH::GamePacket::fixedSize(), 18u);
-    QCOMPARE(QH::GamePacket::maxPayload(), 1182u);
+    QCOMPARE(QH::StreamPacket::Magic, quint16(0x4543));
+    QCOMPARE(QH::StreamPacket::headerSize(), 16u);
+    QCOMPARE(QH::StreamPacket::fixedSize(), 18u);
+    QCOMPARE(QH::StreamPacket::maxPayload(), 1182u);
 
-    // GamePacket is an AbstractData (and therefore a StreamBase):
+    // StreamPacket is an AbstractData (and therefore a StreamBase):
     // toBytes() returns the datagram and QH_PACKAGE supplies cmd().
-    static_assert(std::is_base_of_v<QH::PKG::AbstractData, QH::GamePacket>);
-    static_assert(std::is_base_of_v<QH::StreamBase, QH::GamePacket>);
+    static_assert(std::is_base_of_v<QH::PKG::AbstractData, QH::StreamPacket>);
+    static_assert(std::is_base_of_v<QH::StreamBase, QH::StreamPacket>);
     const auto packet = makePacket(1, 42, 7, 0x1234, QByteArray("hello"));
     QVERIFY(packet.isValid());
-    QCOMPARE(packet.cmd(), QH::GamePacket::command());
-    QCOMPARE(packet.cmdString(), QStringLiteral("GamePacket"));
+    QCOMPARE(packet.cmd(), QH::StreamPacket::command());
+    QCOMPARE(packet.cmdString(), QStringLiteral("StreamPacket"));
     const QByteArray datagram = packet.toBytes();
     QCOMPARE(datagram.size(), 18 + 5);
     QCOMPARE(static_cast<quint16>((static_cast<quint8>(datagram[0]) << 8)
@@ -122,7 +122,7 @@ void roundTripTest() {
     QCOMPARE(datagram[2], static_cast<char>(1)); // version @ 2
     QCOMPARE(datagram[3], static_cast<char>(1)); // channel @ 3
 
-    QH::GamePacket parsed;
+    QH::StreamPacket parsed;
     QVERIFY(parsed.fromBytes(datagram));
     QCOMPARE(parsed.session, quint32(42));
     QCOMPARE(parsed.seq, quint32(7));
@@ -132,7 +132,7 @@ void roundTripTest() {
     QVERIFY(!parsed.isLastFragment());
 
     // The StreamBase stream-operator path (fromStream/toStream) too.
-    QH::GamePacket viaStream;
+    QH::StreamPacket viaStream;
     {
         QDataStream stream(datagram);
         stream >> viaStream;
@@ -164,47 +164,47 @@ void fragmentationTest() {
         big[i] = static_cast<char>(i % 251);
     }
     const auto whole = makePacket(0, 9, 3, 0xABCD, big);
-    const QVector<QH::GamePacket> fragments = QH::GamePacket::split(whole);
+    const QVector<QH::StreamPacket> fragments = QH::StreamPacket::split(whole);
     QVERIFY(fragments.size() > 200);
-    for (const QH::GamePacket &fragment : fragments) {
+    for (const QH::StreamPacket &fragment : fragments) {
         QVERIFY(fragment.isFragment());
-        QVERIFY(fragment.payload.size() <= static_cast<int>(QH::GamePacket::maxPayload()));
+        QVERIFY(fragment.payload.size() <= static_cast<int>(QH::StreamPacket::maxPayload()));
         const QByteArray datagram = fragment.toBytes();
         QVERIFY(!datagram.isEmpty());
         QVERIFY(datagram.size() <= 1200);
-        QH::GamePacket reparsed;
+        QH::StreamPacket reparsed;
         QVERIFY(reparsed.fromBytes(datagram));
         QCOMPARE(reparsed.fragmentIndex(), fragment.fragmentIndex());
         QCOMPARE(reparsed.isLastFragment(), fragment.isLastFragment());
     }
     // Reassemble from a shuffled order.
-    QVector<QH::GamePacket> shuffled = fragments;
+    QVector<QH::StreamPacket> shuffled = fragments;
     std::reverse(shuffled.begin(), shuffled.end());
-    QH::GamePacket reassembled;
-    QVERIFY(QH::GamePacket::reassemble(shuffled, reassembled));
+    QH::StreamPacket reassembled;
+    QVERIFY(QH::StreamPacket::reassemble(shuffled, reassembled));
     QCOMPARE(reassembled.payload, big);
     QCOMPARE(reassembled.session, quint32(9));
     QCOMPARE(reassembled.payloadCommand, quint16(0xABCD));
     QVERIFY(!reassembled.isFragment());
 
     // A missing fragment and a duplicate must not reassemble.
-    QVector<QH::GamePacket> missing = fragments;
+    QVector<QH::StreamPacket> missing = fragments;
     missing.removeAt(5);
-    QVERIFY(!QH::GamePacket::reassemble(missing, reassembled));
-    QVector<QH::GamePacket> duplicate = fragments;
+    QVERIFY(!QH::StreamPacket::reassemble(missing, reassembled));
+    QVector<QH::StreamPacket> duplicate = fragments;
     duplicate[1] = duplicate[0];
-    QVERIFY(!QH::GamePacket::reassemble(duplicate, reassembled));
+    QVERIFY(!QH::StreamPacket::reassemble(duplicate, reassembled));
 }
 
 void parserTest() {
-    // GamePacketParser is an iParser (registry inherited, not duplicated)
-    // and GameUdpSocket is an Async - the Heart base classes.
-    static_assert(std::is_base_of_v<QH::iParser, QH::GamePacketParser>);
-    static_assert(std::is_base_of_v<QH::Async, QH::GameUdpSocket>);
+    // StreamPacketParser is an iParser (registry inherited, not duplicated)
+    // and StreamUdpSocket is an Async - the Heart base classes.
+    static_assert(std::is_base_of_v<QH::iParser, QH::StreamPacketParser>);
+    static_assert(std::is_base_of_v<QH::Async, QH::StreamUdpSocket>);
 
-    QH::GamePacketParser parser;
-    QCOMPARE(parser.parserId(), QStringLiteral("GamePacketParser"));
-    QCOMPARE(parser.version(), QH::GamePacket::Version);
+    QH::StreamPacketParser parser;
+    QCOMPARE(parser.parserId(), QStringLiteral("StreamPacketParser"));
+    QCOMPARE(parser.version(), QH::StreamPacket::Version);
     parser.registerPackageType<TestPackage>();
     QVERIFY(parser.checkCommand(TestPackage::command()));
     QVERIFY(!parser.registeredTypes().isEmpty());
@@ -254,7 +254,7 @@ void parserTest() {
     QH::Package directPackage;
     QVERIFY(direct.toPackage(directPackage, QH::DistVersion{}));
     QSharedPointer<QH::PKG::AbstractData> received;
-    QObject::connect(&parser, &QH::GamePacketParser::dataReceived,
+    QObject::connect(&parser, &QH::StreamPacketParser::dataReceived,
                      [&](const QSharedPointer<QH::PKG::AbstractData> &data, const QH::Header &) {
                          received = data;
                      });
@@ -275,62 +275,62 @@ void parserTest() {
 void socketTest() {
     constexpr int serverPort = TEST_PORT + 20;
     constexpr int clientPort = TEST_PORT + 21;
-    QH::GameUdpSocket server;
-    QH::GameUdpSocket client;
+    QH::StreamUdpSocket server;
+    QH::StreamUdpSocket client;
     QVERIFY(server.bind(QH::HostAddress(TEST_LOCAL_HOST, serverPort)));
     QVERIFY(client.connectTo(QH::HostAddress(TEST_LOCAL_HOST, serverPort)));
 
     int serverOpenedSession = -1;
     QByteArray serverGot;
-    QH::GameChannel serverGotChannel = QH::GameChannel::Snapshot;
-    QObject::connect(&server, &QH::GameUdpSocket::packetReceived,
-                     [&](int sessionId, QH::GameChannel ch, const QH::GamePacket &pkt) {
+    QH::StreamChannel serverGotChannel = QH::StreamChannel::Snapshot;
+    QObject::connect(&server, &QH::StreamUdpSocket::packetReceived,
+                     [&](int sessionId, QH::StreamChannel ch, const QH::StreamPacket &pkt) {
                          serverGotChannel = ch;
                          serverGot = pkt.payload;
                          serverOpenedSession = sessionId;
                      });
 
-    client.sendTo(1, QH::GameChannel::Input, quint16(77), QByteArray("hello"));
+    client.sendTo(1, QH::StreamChannel::Input, quint16(77), QByteArray("hello"));
     QVERIFY(waitUntil([&] { return serverOpenedSession == 1; }));
     QCOMPARE(serverGot, QByteArray("hello"));
-    QCOMPARE(serverGotChannel, QH::GameChannel::Input);
+    QCOMPARE(serverGotChannel, QH::StreamChannel::Input);
 
     // A known endpoint sending wire session 0 afterwards is still the
     // session opened for it (1), not session 0.
-    client.sendTo(0, QH::GameChannel::Input, quint16(77), QByteArray("zero-again"));
+    client.sendTo(0, QH::StreamChannel::Input, quint16(77), QByteArray("zero-again"));
     QVERIFY(waitUntil([&] { return serverOpenedSession == 1
                                    && serverGot == QByteArray("zero-again"); }));
 
     QByteArray clientGot;
-    QObject::connect(&client, &QH::GameUdpSocket::packetReceived,
-                     [&](int, QH::GameChannel, const QH::GamePacket &pkt) {
+    QObject::connect(&client, &QH::StreamUdpSocket::packetReceived,
+                     [&](int, QH::StreamChannel, const QH::StreamPacket &pkt) {
                          clientGot = pkt.payload;
                      });
 
     // Meta is reliable: the ack must drain the send cache.
-    server.sendTo(1, QH::GameChannel::Meta, quint16(88), QByteArray("meta"));
+    server.sendTo(1, QH::StreamChannel::Meta, quint16(88), QByteArray("meta"));
     QVERIFY(waitUntil([&] { return clientGot == QByteArray("meta"); }));
     QVERIFY(waitUntil([&] { return server.pendingReliableCount() == 0; }));
     QVERIFY(server.ackCount() >= 1);
 
     // A 5 KB snapshot is fragmented on the wire and reassembled whole.
     QByteArray big(5000, 'x');
-    server.sendTo(1, QH::GameChannel::Snapshot, quint16(99), big);
+    server.sendTo(1, QH::StreamChannel::Snapshot, quint16(99), big);
     QVERIFY(waitUntil([&] { return clientGot.size() == big.size(); }));
     QCOMPARE(clientGot, big);
 
     // Broadcast reaches the client with session 0.
     clientGot.clear();
-    server.sendBroadcast(QH::GameChannel::Chat, quint16(55), QByteArray("all"));
+    server.sendBroadcast(QH::StreamChannel::Chat, quint16(55), QByteArray("all"));
     QVERIFY(waitUntil([&] { return clientGot == QByteArray("all"); }));
 
     // sendData() carries an AbstractData through toPackage(): the server
-    // parses it back with GamePacketParser on the received cmd/payload.
-    QH::GamePacketParser parser;
+    // parses it back with StreamPacketParser on the received cmd/payload.
+    QH::StreamPacketParser parser;
     parser.registerPackageType<TestPackage>();
     QString serverText;
-    QObject::connect(&server, &QH::GameUdpSocket::packetReceived,
-                     [&](int, QH::GameChannel, const QH::GamePacket &pkt) {
+    QObject::connect(&server, &QH::StreamUdpSocket::packetReceived,
+                     [&](int, QH::StreamChannel, const QH::StreamPacket &pkt) {
                          QSharedPointer<QH::PKG::AbstractData> data;
                          if (pkt.payloadCommand == TestPackage::command() && parser.parse(pkt, data)) {
                              serverText = static_cast<TestPackage *>(data.data())->text;
@@ -338,17 +338,17 @@ void socketTest() {
                      });
     TestPackage sent;
     sent.text = QStringLiteral("via-sendData");
-    QVERIFY(client.sendData(&sent, 1, QH::GameChannel::Chat) != 0u);
+    QVERIFY(client.sendData(&sent, 1, QH::StreamChannel::Chat) != 0u);
     QVERIFY(waitUntil([&] { return serverText == QStringLiteral("via-sendData"); }));
 
     // MultiversionData over the socket: sent at its latest version
     // (packageVersion(), not DistVersion{}) and parsed back by the
-    // server-side GamePacketParser.
+    // server-side StreamPacketParser.
     parser.registerPackageType<MultiVersionTestPackage>();
     int multiV1 = -1;
     int multiV2 = -1;
-    QObject::connect(&server, &QH::GameUdpSocket::packetReceived,
-                     [&](int, QH::GameChannel, const QH::GamePacket &pkt) {
+    QObject::connect(&server, &QH::StreamUdpSocket::packetReceived,
+                     [&](int, QH::StreamChannel, const QH::StreamPacket &pkt) {
                          QSharedPointer<QH::PKG::AbstractData> data;
                          if (pkt.payloadCommand == MultiVersionTestPackage::command()
                                  && parser.parse(pkt, data)) {
@@ -360,32 +360,32 @@ void socketTest() {
     MultiVersionTestPackage multiSent;
     multiSent.v1 = 7;
     multiSent.v2 = 8;
-    QVERIFY(client.sendData(&multiSent, 1, QH::GameChannel::Chat) != 0u);
+    QVERIFY(client.sendData(&multiSent, 1, QH::StreamChannel::Chat) != 0u);
     QCOMPARE(multiSent.lastSerializedTo, 2);
     QVERIFY(waitUntil([&] { return multiV1 == 7 && multiV2 == 8; }));
 
     // A second client opening with wire session 0 gets a server-allocated
     // session, and packetReceived() reports that allocated id (not 0).
-    QH::GameUdpSocket client2;
+    QH::StreamUdpSocket client2;
     QVERIFY(client2.connectTo(QH::HostAddress(TEST_LOCAL_HOST, serverPort)));
     int openedSession = -1;
     int receivedSession = -1;
     bool closedSession = false;
-    QObject::connect(&server, &QH::GameUdpSocket::sessionOpened,
+    QObject::connect(&server, &QH::StreamUdpSocket::sessionOpened,
                      [&](int sessionId, const QH::HostAddress &) { openedSession = sessionId; });
-    QObject::connect(&server, &QH::GameUdpSocket::packetReceived,
-                     [&](int sessionId, QH::GameChannel, const QH::GamePacket &pkt) {
+    QObject::connect(&server, &QH::StreamUdpSocket::packetReceived,
+                     [&](int sessionId, QH::StreamChannel, const QH::StreamPacket &pkt) {
                          if (pkt.payload == QByteArray("second")) {
                              receivedSession = sessionId;
                          }
                      });
-    QObject::connect(&server, &QH::GameUdpSocket::sessionClosed,
-                     [&](int sessionId, QH::GameCloseReason reason) {
-                         if (reason == QH::GameCloseReason::Local) {
+    QObject::connect(&server, &QH::StreamUdpSocket::sessionClosed,
+                     [&](int sessionId, QH::StreamCloseReason reason) {
+                         if (reason == QH::StreamCloseReason::Local) {
                              closedSession = true;
                          }
                      });
-    client2.sendTo(0, QH::GameChannel::Input, quint16(78), QByteArray("second"));
+    client2.sendTo(0, QH::StreamChannel::Input, quint16(78), QByteArray("second"));
     QVERIFY(waitUntil([&] { return receivedSession != -1; }));
     QVERIFY(openedSession > 1); // 1 is taken by the first client
     QCOMPARE(receivedSession, openedSession);
@@ -401,23 +401,23 @@ void socketTest() {
 void fragmentSenderIsolationTest() {
     // Two senders using the same (wire session 0, channel, seq 0) for
     // fragmented messages must not share a reassembly group.
-    QH::GameUdpSocket server;
-    QH::GameUdpSocket clientA;
-    QH::GameUdpSocket clientB;
+    QH::StreamUdpSocket server;
+    QH::StreamUdpSocket clientA;
+    QH::StreamUdpSocket clientB;
     QVERIFY(server.bind(QH::HostAddress(TEST_LOCAL_HOST, TEST_PORT + 30)));
     QVERIFY(clientA.connectTo(QH::HostAddress(TEST_LOCAL_HOST, TEST_PORT + 30)));
     QVERIFY(clientB.connectTo(QH::HostAddress(TEST_LOCAL_HOST, TEST_PORT + 30)));
 
     QMap<int, QByteArray> received;
-    QObject::connect(&server, &QH::GameUdpSocket::packetReceived,
-                     [&](int sessionId, QH::GameChannel, const QH::GamePacket &pkt) {
+    QObject::connect(&server, &QH::StreamUdpSocket::packetReceived,
+                     [&](int sessionId, QH::StreamChannel, const QH::StreamPacket &pkt) {
                          received[sessionId] = pkt.payload;
                      });
 
     const QByteArray payloadA(5000, 'a');
     const QByteArray payloadB(5000, 'b');
-    clientA.sendTo(0, QH::GameChannel::Snapshot, quint16(99), payloadA);
-    clientB.sendTo(0, QH::GameChannel::Snapshot, quint16(99), payloadB);
+    clientA.sendTo(0, QH::StreamChannel::Snapshot, quint16(99), payloadA);
+    clientB.sendTo(0, QH::StreamChannel::Snapshot, quint16(99), payloadB);
     QVERIFY(waitUntil([&] { return received.size() == 2; }));
     QVERIFY(received.values().contains(payloadA));
     QVERIFY(received.values().contains(payloadB));
@@ -438,17 +438,17 @@ void threadTest() {
     clientThread.start();
 
     {
-        QH::GameUdpSocket server(&serverThread);
-        QH::GameUdpSocket client(&clientThread);
+        QH::StreamUdpSocket server(&serverThread);
+        QH::StreamUdpSocket client(&clientThread);
         QVERIFY(server.bind(QH::HostAddress(TEST_LOCAL_HOST, TEST_PORT + 22)));
         QVERIFY(client.connectTo(QH::HostAddress(TEST_LOCAL_HOST, TEST_PORT + 22)));
 
         QByteArray serverGot;
-        QObject::connect(&server, &QH::GameUdpSocket::packetReceived,
-                         [&](int, QH::GameChannel, const QH::GamePacket &pkt) {
+        QObject::connect(&server, &QH::StreamUdpSocket::packetReceived,
+                         [&](int, QH::StreamChannel, const QH::StreamPacket &pkt) {
                              serverGot = pkt.payload;
                          });
-        client.sendTo(1, QH::GameChannel::Input, quint16(77), QByteArray("threaded"));
+        client.sendTo(1, QH::StreamChannel::Input, quint16(77), QByteArray("threaded"));
         QVERIFY(waitUntil([&] { return serverGot == QByteArray("threaded"); }));
 
         server.close();
@@ -462,7 +462,7 @@ void threadTest() {
     QVERIFY(clientThread.wait(3000));
 }
 
-void GamePacketTest::test() {
+void StreamPacketTest::test() {
     roundTripTest();
     fragmentationTest();
     parserTest();

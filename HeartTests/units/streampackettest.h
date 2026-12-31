@@ -5,23 +5,23 @@
  * of this license document, but changing it is not allowed.
  */
 
-#ifndef GAMEPACKETTEST_H
-#define GAMEPACKETTEST_H
+#ifndef STREAMPACKETTEST_H
+#define STREAMPACKETTEST_H
 
 #include "test.h"
 
 #include <QtTest>
 
 /**
- * @brief The GamePacketTest class pins the §3.4.1 framing (issue #272,
+ * @brief The StreamPacketTest class pins the §3.4.1 framing (issue #272,
  *        M2): header layout / maxPayload == 1182, CRC round-trip and
  *        corruption drop, 300 KB split/reassemble byte-equality,
- *        GamePacketParser cmd resolution, and GameUdpSocket loopback
+ *        StreamPacketParser cmd resolution, and StreamUdpSocket loopback
  *        (session open, per-channel delivery, Meta ack, fragmentation).
  */
-class GamePacketTest : public Test {
+class StreamPacketTest : public Test {
 public:
     void test() override;
 };
 
-#endif // GAMEPACKETTEST_H
+#endif // STREAMPACKETTEST_H

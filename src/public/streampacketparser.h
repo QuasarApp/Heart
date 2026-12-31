@@ -5,10 +5,10 @@
  * of this license document, but changing it is not allowed.
  */
 
-#ifndef GAMEPACKETPARSER_H
-#define GAMEPACKETPARSER_H
+#ifndef STREAMPACKETPARSER_H
+#define STREAMPACKETPARSER_H
 
-#include "gamepacket.h"
+#include "streampacket.h"
 #include "heart_global.h"
 #include "iparser.h"
 
@@ -18,7 +18,7 @@
 namespace QH {
 
 /**
- * @brief The GamePacketParser class maps a GamePacket's `cmd` onto an
+ * @brief The StreamPacketParser class maps a StreamPacket's `cmd` onto an
  *        `QH::PKG::AbstractData` class (issue #272, milestone M2).
  *
  * It is an `QH::iParser` like every other Heart parser (see README.md):
@@ -41,11 +41,11 @@ namespace QH {
  * is accepted only when the package header validates and the data
  * reports `isValid()`.
  */
-class HEARTSHARED_EXPORT GamePacketParser : public iParser {
+class HEARTSHARED_EXPORT StreamPacketParser : public iParser {
     Q_OBJECT
 public:
-    /// @brief GamePacketParser creates a node-less UDP parser.
-    explicit GamePacketParser(QObject *parent = nullptr);
+    /// @brief StreamPacketParser creates a node-less UDP parser.
+    explicit StreamPacketParser(QObject *parent = nullptr);
 
     // iParser interface: validates prepared data (command matches the
     // header, data isValid()) and emits dataReceived(); the sender is
@@ -65,7 +65,7 @@ public:
      *        nullptr and `unknownCommandCount()` is incremented for
      *        unknown commands only. Returns true on success.
      */
-    bool parse(const GamePacket &pkt, QSharedPointer<PKG::AbstractData> &out);
+    bool parse(const StreamPacket &pkt, QSharedPointer<PKG::AbstractData> &out);
 
     /// @brief unknownCommandCount number of dropped unknown-cmd packets.
     quint64 unknownCommandCount() const { return _unknownCommandCount; }
@@ -89,4 +89,4 @@ private:
 
 } // namespace QH
 
-#endif // GAMEPACKETPARSER_H
+#endif // STREAMPACKETPARSER_H
