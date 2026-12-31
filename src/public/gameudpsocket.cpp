@@ -309,8 +309,8 @@ bool GameUdpSocket::sendDatagrams(const GamePacket &packet, const HostAddress &d
         return false;
     }
     for (const GamePacket &fragment : fragments) {
-        QByteArray datagram;
-        if (!fragment.toBytes(datagram)
+        const QByteArray datagram = fragment.toBytes(); // StreamBase::toBytes()
+        if (datagram.isEmpty()
                 || _socket->writeDatagram(datagram, destination, destination.port()) < 0) {
             ++_dropped;
             return false;

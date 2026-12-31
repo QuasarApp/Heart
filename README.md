@@ -153,4 +153,29 @@ public:
     }
 };
 ```
+## UDP game transport (issue #272, M2)
+
+The UDP path uses the same Heart interfaces as the TCP path, not
+parallel ones:
+
+- `QH::GamePacket` (`StreamBase`) - the §3.4.1 datagram framing:
+  magic `0x4543`, version, channel (`QH::GameChannel`), session,
+  per-(session, channel) sequence, `cmd` (the `QH_PACKAGE` hash16),
+  crc16, payload and a 2-byte fragment tail. `maxPayload() == 1182`
+  (1200 - 16 header - 2 frag); `split()` / `reassemble()` cut and
+  rebuild fragmented payloads.
+- `QH::GamePacketParser` (`iParser`) - the node-less UDP parser:
+  `registerPackageType<T>()` / `genPackage()` / `checkCommand()` are
+  inherited from `iParser`; `parse()` rebuilds the Heart `Package`
+  from a datagram, fills an `AbstractData` via `fromPackage()` and
+  dispatches it through `parsePackage()`, which emits
+  `dataReceived()`. Register it exactly like a TCP parser.
+- `QH::GameUdpSocket` (`Async`) - one `QUdpSocket` on a caller
+  provided IO thread, dispatched through `Async::asyncLauncher()`.
+  Only the Meta channel is reliable (ack + retransmits); Snapshot,
+  Input and Chat are fire-and-forget, in-order, latest-wins.
+  `sendData()` sends an `AbstractData` through `toPackage()`; received
+  datagrams arrive as `packetReceived()` and are parsed with
+  `GamePacketParser`.
+
 For more information, see our QuasarApp Heart [documentation](https://quasarapp.github.io/Heart/) and the [API reference](https://quasarapp.github.io/Heart/api/).

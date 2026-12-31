@@ -21,92 +21,70 @@ namespace QH {
  * @brief The GamePacketParser class maps a GamePacket's `cmd` onto an
  *        `QH::PKG::AbstractData` class (issue #272, milestone M2).
  *
- * Deliberately NOT an `QH::iParser` subclass: `iParser` is bound to an
- * `AbstractNode` (its constructor takes the node and `parsePackage`
- * receives a `QSharedPointer<AbstractData>` plus a `Header` and an
- * `AbstractNodeInfo *` sender). The section 3.4.1 UDP path has neither
- * a node nor a TCP connection - `GameUdpSocket` owns a
- * `GamePacketParser` directly and feeds it reassembled datagrams.
+ * It is an `QH::iParser` like every other Heart parser (see README.md):
+ * it inherits the `PacksMap` factory table and
+ * `registerPackageType<T>()` / `genPackage()` / `checkCommand()` /
+ * `registeredTypes()` / `multiVersionPackages()` from `iParser`
+ * instead of duplicating them, and implements the `iParser` interface
+ * (`parsePackage()`, `version()`, `parserId()`). The UDP path has no
+ * `AbstractNode` and no TCP `AbstractNodeInfo` sender, so the parser
+ * is constructed node-less (`iParser(nullptr)`); its `sendData()`
+ * overrides return 0 rather than dereferencing a TCP node, and
+ * `parsePackage()` validates the already-prepared data and emits
+ * `dataReceived()` (the `AbstractNodeInfo *` sender is unused).
  *
- * What IS shared with the TCP path is the package registry, so this
- * class reuses `iParser`'s exact vocabulary instead of inventing a
- * parallel one: the same `PacksMap` factory table, the same
- * `registerPackageType<T>()` (including the `MultiversionData`
- * bookkeeping), `genPackage()` / `checkCommand()` /
- * `registeredTypes()` / `multiVersionPackages()`. `parse()` rebuilds
- * the Heart `Package` (header command + size + `calcHash()`) from the
- * datagram and goes through `AbstractData::fromPackage()`, exactly
- * like `AbstractNode::prepareData()` does for TCP packages, so a
- * payload is accepted only when the package header validates and the
- * data reports `isValid()`.
+ * `parse()` rebuilds the Heart `Package` (header command + size +
+ * `calcHash()`) from the datagram, creates the data through the
+ * inherited `genPackage()`, fills it via `AbstractData::fromPackage()`
+ * and dispatches it through `parsePackage()`, exactly like
+ * `AbstractNode::prepareData()` does for TCP packages, so a payload
+ * is accepted only when the package header validates and the data
+ * reports `isValid()`.
  */
-class HEARTSHARED_EXPORT GamePacketParser : public QObject {
+class HEARTSHARED_EXPORT GamePacketParser : public iParser {
     Q_OBJECT
 public:
-    using Factory = typename PacksMap::mapped_type;
-
+    /// @brief GamePacketParser creates a node-less UDP parser.
     explicit GamePacketParser(QObject *parent = nullptr);
 
-    /**
-     * @brief registerPackageType registers package class T under its
-     *        `T::command()` (the QH_PACKAGE hash16), recording its
-     *        version range when T is a MultiversionData - the same
-     *        semantics as `iParser::registerPackageType<T>()`.
-     */
-    template<class T>
-    void registerPackageType() {
-        _registeredTypes[T::command()] = []() {
-            return new T();
-        };
-
-        if constexpr(std::is_base_of_v<PKG::MultiversionData, T>) {
-            T tmp;
-            if (const DistVersion &distVersion = tmp.packageVersion()) {
-                _multiVersionPackages[tmp.cmd()] = distVersion;
-            }
-        }
-    }
-
-    /// @brief registerCommand registers a factory for `cmd`.
-    void registerCommand(quint16 cmd, Factory factory);
-
-    /// @brief isRegistered true when `cmd` has a registered factory.
-    bool isRegistered(quint16 cmd) const { return checkCommand(cmd); }
-
-    /**
-     * @brief genPackage creates an empty registered AbstractData for
-     *        `cmd`, or nullptr when `cmd` is not registered - the same
-     *        contract as `iParser::genPackage()`.
-     */
-    QSharedPointer<PKG::AbstractData> genPackage(unsigned short cmd) const;
-
-    /// @brief checkCommand true when `cmd` has a registered factory.
-    bool checkCommand(unsigned short cmd) const;
-
-    /// @brief registeredTypes the command -> factory table.
-    const PacksMap &registeredTypes() const;
-
-    /// @brief multiVersionPackages version ranges of registered multiversion packages.
-    const PackagesVersionData &multiVersionPackages() const;
+    // iParser interface: validates prepared data (command matches the
+    // header, data isValid()) and emits dataReceived(); the sender is
+    // nullptr on the UDP path.
+    ParserResult parsePackage(const QSharedPointer<PKG::AbstractData> &pkg,
+                              const Header &pkgHeader,
+                              AbstractNodeInfo *sender) override;
+    int version() const override;
+    QString parserId() const override;
 
     /**
      * @brief parse creates the registered AbstractData for `pkt.cmd`
      *        and fills it from `pkt.payload` through the Heart
-     *        `Package` (see the class doc). On success `out` holds the
-     *        new object; on an unknown `cmd` or a payload error `out`
-     *        is reset to nullptr and `unknownCommandCount()` is
-     *        incremented for unknown commands only. Returns true on
-     *        success.
+     *        `Package` (see the class doc), dispatching it through
+     *        `parsePackage()`. On success `out` holds the new object;
+     *        on an unknown `cmd` or a payload error `out` is reset to
+     *        nullptr and `unknownCommandCount()` is incremented for
+     *        unknown commands only. Returns true on success.
      */
-    bool parse(const GamePacket &pkt, QSharedPointer<PKG::AbstractData> &out) const;
+    bool parse(const GamePacket &pkt, QSharedPointer<PKG::AbstractData> &out);
 
     /// @brief unknownCommandCount number of dropped unknown-cmd packets.
     quint64 unknownCommandCount() const { return _unknownCommandCount; }
 
+signals:
+    /// @brief dataReceived emitted by parsePackage() for a valid package.
+    void dataReceived(const QSharedPointer<PKG::AbstractData> &pkg,
+                      const Header &pkgHeader);
+
+protected:
+    // No TCP node on the UDP path: sending through the base class
+    // would dereference a null AbstractNode.
+    unsigned int sendData(const PKG::AbstractData *resp, const HostAddress &address,
+                          const Header *req = nullptr) const override;
+    unsigned int sendData(const PKG::AbstractData *resp, const AbstractNodeInfo *node,
+                          const Header *req = nullptr) const override;
+
 private:
-    PacksMap _registeredTypes;
-    PackagesVersionData _multiVersionPackages;
-    mutable quint64 _unknownCommandCount = 0;
+    quint64 _unknownCommandCount = 0;
 };
 
 } // namespace QH

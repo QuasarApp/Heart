@@ -12,32 +12,46 @@
 
 namespace QH {
 
-GamePacketParser::GamePacketParser(QObject *parent) : QObject(parent) {
-}
-
-void GamePacketParser::registerCommand(quint16 cmd, Factory factory) {
-    if (factory) {
-        _registeredTypes.insert(cmd, std::move(factory));
+GamePacketParser::GamePacketParser(QObject *parent) : iParser(nullptr) {
+    if (parent) {
+        setParent(parent);
     }
 }
 
-QSharedPointer<PKG::AbstractData> GamePacketParser::genPackage(unsigned short cmd) const {
-    return QSharedPointer<PKG::AbstractData>(_registeredTypes.value(cmd, []() { return nullptr; })());
+ParserResult GamePacketParser::parsePackage(const QSharedPointer<PKG::AbstractData> &pkg,
+                                           const Header &pkgHeader,
+                                           AbstractNodeInfo * /*sender*/) {
+    // The UDP path has no TCP sender; validation is all this parser
+    // does - the application receives the prepared data via
+    // dataReceived() (as AbstractNodeParser does for its packages).
+    if (!pkg || !pkg->isValid() || pkg->cmd() != pkgHeader.command) {
+        return ParserResult::Error;
+    }
+    emit dataReceived(pkg, pkgHeader);
+    return ParserResult::Processed;
 }
 
-bool GamePacketParser::checkCommand(unsigned short cmd) const {
-    return _registeredTypes.contains(cmd);
+int GamePacketParser::version() const {
+    return GamePacket::Version;
 }
 
-const PacksMap &GamePacketParser::registeredTypes() const {
-    return _registeredTypes;
+QString GamePacketParser::parserId() const {
+    return QStringLiteral("GamePacketParser");
 }
 
-const PackagesVersionData &GamePacketParser::multiVersionPackages() const {
-    return _multiVersionPackages;
+unsigned int GamePacketParser::sendData(const PKG::AbstractData * /*resp*/,
+                                         const HostAddress & /*address*/,
+                                         const Header * /*req*/) const {
+    return 0;
 }
 
-bool GamePacketParser::parse(const GamePacket &pkt, QSharedPointer<PKG::AbstractData> &out) const {
+unsigned int GamePacketParser::sendData(const PKG::AbstractData * /*resp*/,
+                                        const AbstractNodeInfo * /*node*/,
+                                        const Header * /*req*/) const {
+    return 0;
+}
+
+bool GamePacketParser::parse(const GamePacket &pkt, QSharedPointer<PKG::AbstractData> &out) {
     out.reset();
 
     // Rebuild the Heart Package the TCP path would have received: the
@@ -59,7 +73,7 @@ bool GamePacketParser::parse(const GamePacket &pkt, QSharedPointer<PKG::Abstract
     }
 
     data->fromPackage(package);
-    if (!data->isValid()) {
+    if (parsePackage(data, package.hdr, nullptr) != ParserResult::Processed) {
         return false;
     }
 

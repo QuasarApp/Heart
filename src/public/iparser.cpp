@@ -15,8 +15,11 @@
 namespace QH {
 
 iParser::iParser(AbstractNode *parentNode) {
+    // A nullptr parent node is allowed for node-less parsers (e.g. the UDP
+    // GamePacketParser): such a parser only resolves commands and validates
+    // packages, it never sends through a TCP node (its sendData overrides
+    // return 0). TCP parsers must pass their AbstractNode.
     _node = parentNode;
-    debug_assert(_node, "All parsers should be initialized with parent node");
 }
 
 QString iParser::pareseResultToString(const ParserResult &parseResult) {

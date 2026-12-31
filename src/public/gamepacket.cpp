@@ -9,6 +9,8 @@
 
 #include <crc/crchash.h>
 
+#include <QDataStream>
+#include <QIODevice>
 #include <QtEndian>
 
 namespace QH {
@@ -55,8 +57,38 @@ constexpr quint8 GamePacket::RelayVersion;
 constexpr quint8 GamePacket::MaxVersion;
 constexpr quint16 GamePacket::AckCmd;
 
-bool GamePacket::toBytes(QByteArray &out) const {
-    out = QByteArray(static_cast<int>(fixedSize()) + payload.size(), '\0');
+bool GamePacket::isValid() const {
+    return magic == Magic && version >= 1 && version <= MaxVersion
+            && channel <= static_cast<quint8>(GameChannel::Chat);
+}
+
+QDataStream &GamePacket::toStream(QDataStream &stream) const {
+    const QByteArray datagram = serialize();
+    stream.writeRawData(datagram.constData(), datagram.size());
+    return stream;
+}
+
+QDataStream &GamePacket::fromStream(QDataStream &stream) {
+    // A datagram is a whole device, not a field inside a larger stream:
+    // consume everything the stream still has.
+    if (!stream.device()) {
+        return stream;
+    }
+    GamePacket parsed;
+    if (parseDatagram(stream.device()->readAll(), parsed)) {
+        *this = parsed;
+    } else {
+        // StreamBase::fromBytes() asserts isValid() after fromStream(),
+        // so a rejected datagram falls back to a default (valid) packet
+        // here; the strict GamePacket::fromBytes() is the API that
+        // reports rejection.
+        *this = GamePacket();
+    }
+    return stream;
+}
+
+QByteArray GamePacket::serialize() const {
+    QByteArray out(static_cast<int>(fixedSize()) + payload.size(), '\0');
     putU16(out, 0, magic);
     out[2] = static_cast<char>(version);
     out[3] = static_cast<char>(channel);
@@ -72,10 +104,19 @@ bool GamePacket::toBytes(QByteArray &out) const {
                                    | (_isLastFragment ? 1u : 0u))
             : quint16(0);
     putU16(out, static_cast<int>(headerSize()) + payload.size(), frag);
-    return true;
+    return out;
 }
 
 bool GamePacket::fromBytes(const QByteArray &in) {
+    GamePacket parsed;
+    if (!parseDatagram(in, parsed)) {
+        return false;
+    }
+    *this = parsed;
+    return true;
+}
+
+bool GamePacket::parseDatagram(const QByteArray &in, GamePacket &out) {
     if (in.size() < static_cast<int>(fixedSize())) {
         return false;
     }
@@ -115,7 +156,7 @@ bool GamePacket::fromBytes(const QByteArray &in) {
     if (isFragment) {
         parsed.setFragment(index, isLast);
     }
-    *this = parsed;
+    out = parsed;
     return true;
 }
 

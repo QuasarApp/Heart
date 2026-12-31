@@ -9,6 +9,7 @@
 #define GAMEPACKET_H
 
 #include "heart_global.h"
+#include "streambase.h"
 
 #include <QByteArray>
 #include <QMetaType>
@@ -67,8 +68,19 @@ enum class GameChannel : quint8 {
  * to build a packet from an AbstractData and `GamePacketParser` to
  * rebuild one from a received packet, so the Heart `Package` header /
  * hash validation is shared with the TCP path.
+ *
+ * Like every serialized Heart type, GamePacket derives from
+ * `QH::StreamBase`: `toBytes()` / `fromBytes()` (the `StreamBase`
+ * interface) serialize the datagram, with `fromStream()` /
+ * `toStream()` writing the fixed binary layout above through raw
+ * reads/writes (not the typed `QDataStream` operators, which would
+ * add length prefixes and break the framing). The strict
+ * `fromBytes(const QByteArray &)` below hides `StreamBase::fromBytes`
+ * on purpose: it returns false and leaves *this unchanged on a bad
+ * datagram instead of asserting, which is what the UDP receive path
+ * needs.
  */
-class HEARTSHARED_EXPORT GamePacket {
+class HEARTSHARED_EXPORT GamePacket : public StreamBase {
 public:
     /// The section 3.4.1 magic, "EC" @ offset 0.
     static constexpr quint16 Magic = 0x4543;
@@ -102,17 +114,19 @@ public:
     GamePacket() = default;
 
     /**
-     * @brief toBytes serializes this packet, computing the CRC (with the
-     *        CRC field hashed as zero, frag tail excluded).
-     * @param out the datagram bytes on success.
-     * @return true on success.
+     * @brief isValid true when the header fields hold a plausible
+     *        datagram (magic, supported version, known channel) - the
+     *        `StreamBase` / `iVO` interface. CRC and length are checked
+     *        by `fromBytes()`, not here.
      */
-    bool toBytes(QByteArray &out) const;
+    bool isValid() const override;
 
     /**
      * @brief fromBytes parses one datagram; rejects a bad magic, an
      *        unsupported version, an unknown channel, a short datagram
      *        or a CRC mismatch. On failure *this is left unchanged.
+     *        Hides `StreamBase::fromBytes()` (which asserts on parse
+     *        errors) in favour of this strict, non-throwing form.
      * @return true on success.
      */
     bool fromBytes(const QByteArray &in);
@@ -161,7 +175,20 @@ public:
      */
     static bool reassemble(const QVector<GamePacket> &fragments, GamePacket &out);
 
+protected:
+    // StreamBase interface: the fixed binary layout above, written as
+    // raw bytes (see the class doc). toStream() builds the datagram
+    // (including the CRC) and writes it raw; fromStream() consumes the
+    // remaining bytes of the stream's device as one datagram.
+    QDataStream &fromStream(QDataStream &stream) override;
+    QDataStream &toStream(QDataStream &stream) const override;
+
 private:
+    /// @brief serialize builds the wire datagram (CRC computed).
+    QByteArray serialize() const;
+    /// @brief parseDatagram fills @a out from one datagram, or returns false.
+    static bool parseDatagram(const QByteArray &in, GamePacket &out);
+
     quint16 _fragmentIndex = 0;
     bool _isFragment = false;
     bool _isLastFragment = false;

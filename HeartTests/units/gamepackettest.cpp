@@ -64,9 +64,11 @@ void roundTripTest() {
     QCOMPARE(QH::GamePacket::fixedSize(), 18u);
     QCOMPARE(QH::GamePacket::maxPayload(), 1182u);
 
+    // GamePacket is a StreamBase: toBytes() returns the datagram.
+    static_assert(std::is_base_of_v<QH::StreamBase, QH::GamePacket>);
     const auto packet = makePacket(1, 42, 7, 0x1234, QByteArray("hello"));
-    QByteArray datagram;
-    QVERIFY(packet.toBytes(datagram));
+    QVERIFY(packet.isValid());
+    const QByteArray datagram = packet.toBytes();
     QCOMPARE(datagram.size(), 18 + 5);
     QCOMPARE(static_cast<quint16>((static_cast<quint8>(datagram[0]) << 8)
                                   | static_cast<quint8>(datagram[1])), quint16(0x4543));
@@ -81,6 +83,15 @@ void roundTripTest() {
     QCOMPARE(parsed.payload, QByteArray("hello"));
     QVERIFY(!parsed.isFragment());
     QVERIFY(!parsed.isLastFragment());
+
+    // The StreamBase stream-operator path (fromStream/toStream) too.
+    QH::GamePacket viaStream;
+    {
+        QDataStream stream(datagram);
+        stream >> viaStream;
+    }
+    QCOMPARE(viaStream.payload, QByteArray("hello"));
+    QCOMPARE(viaStream.session, quint32(42));
 
     // Corrupt payload byte -> CRC drop; bad magic and truncation too.
     QByteArray corrupted = datagram;
@@ -105,8 +116,8 @@ void fragmentationTest() {
     for (const QH::GamePacket &fragment : fragments) {
         QVERIFY(fragment.isFragment());
         QVERIFY(fragment.payload.size() <= static_cast<int>(QH::GamePacket::maxPayload()));
-        QByteArray datagram;
-        QVERIFY(fragment.toBytes(datagram));
+        const QByteArray datagram = fragment.toBytes();
+        QVERIFY(!datagram.isEmpty());
         QVERIFY(datagram.size() <= 1200);
         QH::GamePacket reparsed;
         QVERIFY(reparsed.fromBytes(datagram));
@@ -133,11 +144,18 @@ void fragmentationTest() {
 }
 
 void parserTest() {
-    QH::GamePacketParser parser;
-    parser.registerPackageType<TestPackage>();
-    QVERIFY(parser.isRegistered(TestPackage::command()));
+    // GamePacketParser is an iParser (registry inherited, not duplicated)
+    // and GameUdpSocket is an Async - the Heart base classes.
+    static_assert(std::is_base_of_v<QH::iParser, QH::GamePacketParser>);
+    static_assert(std::is_base_of_v<QH::Async, QH::GameUdpSocket>);
 
+    QH::GamePacketParser parser;
+    QCOMPARE(parser.parserId(), QStringLiteral("GamePacketParser"));
+    QCOMPARE(parser.version(), QH::GamePacket::Version);
+    parser.registerPackageType<TestPackage>();
     QVERIFY(parser.checkCommand(TestPackage::command()));
+    QVERIFY(!parser.registeredTypes().isEmpty());
+    QVERIFY(parser.multiVersionPackages().isEmpty());
     QVERIFY(parser.genPackage(TestPackage::command()) != nullptr);
     QVERIFY(parser.genPackage(quint16(0x00FF)) == nullptr);
 
@@ -156,6 +174,30 @@ void parserTest() {
     QVERIFY(!parser.parse(unknown, parsed));
     QVERIFY(parsed.isNull());
     QCOMPARE(parser.unknownCommandCount(), quint64(1));
+
+    // iParser::parsePackage() itself: valid data is Processed and
+    // dispatched via dataReceived(); a mismatched header is an Error.
+    TestPackage direct;
+    direct.text = QStringLiteral("direct");
+    QH::Package directPackage;
+    QVERIFY(direct.toPackage(directPackage, QH::DistVersion{}));
+    QSharedPointer<QH::PKG::AbstractData> received;
+    QObject::connect(&parser, &QH::GamePacketParser::dataReceived,
+                     [&](const QSharedPointer<QH::PKG::AbstractData> &data, const QH::Header &) {
+                         received = data;
+                     });
+    QCOMPARE(parser.parsePackage(QSharedPointer<TestPackage>::create(direct),
+                                 directPackage.hdr, nullptr),
+             QH::ParserResult::Processed);
+    QVERIFY(received != nullptr);
+    QCOMPARE(static_cast<TestPackage *>(received.data())->text, QStringLiteral("direct"));
+
+    QH::Header wrongHeader = directPackage.hdr;
+    wrongHeader.command = TestPackage::command() + 1;
+    QCOMPARE(parser.parsePackage(QSharedPointer<TestPackage>::create(direct),
+                                 wrongHeader, nullptr),
+             QH::ParserResult::Error);
+    QCOMPARE(parser.parsePackage(nullptr, directPackage.hdr, nullptr), QH::ParserResult::Error);
 }
 
 void socketTest() {
