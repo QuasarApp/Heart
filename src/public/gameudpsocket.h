@@ -158,13 +158,17 @@ private:
         qint64 deadlineMs = 0;
     };
 
-    // Key of a partially reassembled message: (session, channel, seq).
+    // Key of a partially reassembled message: (sender, session, channel,
+    // seq). The sender is part of the key: two endpoints may legitimately
+    // use the same (session, channel, seq) for unrelated messages.
     struct FragmentKey {
+        QString sender; //!< HostAddress::toString() of the sender
         quint32 session = 0;
         quint8 channel = 0;
         quint32 seq = 0;
         bool operator==(const FragmentKey &other) const {
-            return session == other.session && channel == other.channel && seq == other.seq;
+            return sender == other.sender && session == other.session
+                    && channel == other.channel && seq == other.seq;
         }
     };
 
@@ -211,7 +215,11 @@ private:
     QMap<int, HostAddress> _sessionToEndpoint;
     int _nextSessionId = 1;
     QMap<quint64, quint32> _sendSeq; //!< key: sessionChannelKey(session, ch)
-    QMap<quint64, quint32> _lastReceivedSeq;
+    // Last received seq, keyed by "endpoint/wireSession/channel": the
+    // wire session is what the sender sequences by (a client may switch
+    // wire ids, e.g. 1 then 0), and the endpoint distinguishes two
+    // senders that both use wire session 0.
+    QMap<QString, quint32> _lastReceivedSeq;
     QHash<ReliableKey, ReliableEntry> _reliableCache; //!< reliable send cache
     std::list<ReliableKey> _reliableOrder; //!< LRU insertion order of _reliableCache
     QHash<FragmentKey, FragmentGroup> _pendingFragments;

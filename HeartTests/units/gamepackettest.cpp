@@ -144,6 +144,12 @@ void roundTripTest() {
     corrupted[0] = '\0';
     QVERIFY(!parsed.fromBytes(corrupted));
     QVERIFY(!parsed.fromBytes(datagram.left(10)));
+    // Frag tail 1 encodes no index ((0 << 1) | 1) and is invalid; the
+    // CRC does not cover the frag tail, so the parse must reject it.
+    corrupted = datagram;
+    corrupted[corrupted.size() - 2] = '\0';
+    corrupted[corrupted.size() - 1] = '\x01';
+    QVERIFY(!parsed.fromBytes(corrupted));
     // A failed parse leaves the previous value untouched.
     QCOMPARE(parsed.payload, QByteArray("hello"));
 }
@@ -285,6 +291,12 @@ void socketTest() {
     QCOMPARE(serverGot, QByteArray("hello"));
     QCOMPARE(serverGotChannel, QH::GameChannel::Input);
 
+    // A known endpoint sending wire session 0 afterwards is still the
+    // session opened for it (1), not session 0.
+    client.sendTo(0, QH::GameChannel::Input, quint16(77), QByteArray("zero-again"));
+    QVERIFY(waitUntil([&] { return serverOpenedSession == 1
+                                   && serverGot == QByteArray("zero-again"); }));
+
     QByteArray clientGot;
     QObject::connect(&client, &QH::GameUdpSocket::packetReceived,
                      [&](int, QH::GameChannel, const QH::GamePacket &pkt) {
@@ -382,6 +394,35 @@ void socketTest() {
     server.close();
 }
 
+void fragmentSenderIsolationTest() {
+    // Two senders using the same (wire session 0, channel, seq 0) for
+    // fragmented messages must not share a reassembly group.
+    QH::GameUdpSocket server;
+    QH::GameUdpSocket clientA;
+    QH::GameUdpSocket clientB;
+    QVERIFY(server.bind(QH::HostAddress(TEST_LOCAL_HOST, TEST_PORT + 30)));
+    QVERIFY(clientA.connectTo(QH::HostAddress(TEST_LOCAL_HOST, TEST_PORT + 30)));
+    QVERIFY(clientB.connectTo(QH::HostAddress(TEST_LOCAL_HOST, TEST_PORT + 30)));
+
+    QMap<int, QByteArray> received;
+    QObject::connect(&server, &QH::GameUdpSocket::packetReceived,
+                     [&](int sessionId, QH::GameChannel, const QH::GamePacket &pkt) {
+                         received[sessionId] = pkt.payload;
+                     });
+
+    const QByteArray payloadA(5000, 'a');
+    const QByteArray payloadB(5000, 'b');
+    clientA.sendTo(0, QH::GameChannel::Snapshot, quint16(99), payloadA);
+    clientB.sendTo(0, QH::GameChannel::Snapshot, quint16(99), payloadB);
+    QVERIFY(waitUntil([&] { return received.size() == 2; }));
+    QVERIFY(received.values().contains(payloadA));
+    QVERIFY(received.values().contains(payloadB));
+
+    clientA.close();
+    clientB.close();
+    server.close();
+}
+
 } // namespace
 
 void threadTest() {
@@ -422,6 +463,7 @@ void GamePacketTest::test() {
     fragmentationTest();
     parserTest();
     socketTest();
+    fragmentSenderIsolationTest();
     threadTest();
 }
 

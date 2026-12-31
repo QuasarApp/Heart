@@ -58,8 +58,8 @@ uint qHash(const GameUdpSocket::ReliableKey &key) {
 }
 
 uint qHash(const GameUdpSocket::FragmentKey &key) {
-    return ::qHash(key.session) ^ (::qHash(key.channel) * 2654435761u)
-            ^ (::qHash(key.seq) * 40503u);
+    return qHash(key.sender) ^ ::qHash(key.session)
+            ^ (::qHash(key.channel) * 2654435761u) ^ (::qHash(key.seq) * 40503u);
 }
 
 quint64 GameUdpSocket::sessionChannelKey(quint32 session, GameChannel ch) {
@@ -372,13 +372,17 @@ void GameUdpSocket::closeImpl(int sessionId) {
     if (it == _sessionToEndpoint.constEnd()) {
         return;
     }
-    _endpointToSession.remove(endpointKey(it.value()));
+    const HostAddress endpoint = it.value();
+    _endpointToSession.remove(endpointKey(endpoint));
     _sessionToEndpoint.erase(it);
     // Purge the closed session's state: pending retransmits must not keep
     // hitting a dead endpoint, and a re-opened endpoint must not be
     // dropped as a stale sequence number.
+    // Reliable entries are keyed by wire session (the relay id in relay
+    // mode), so match on the destination endpoint as well.
     for (auto rit = _reliableCache.begin(); rit != _reliableCache.end();) {
-        if (rit.key().session == static_cast<quint32>(sessionId)) {
+        if (rit.key().session == static_cast<quint32>(sessionId)
+                || rit.key().destination == endpoint) {
             const ReliableKey key = rit.key();
             ++rit;
             uncacheReliable(key);
@@ -386,8 +390,17 @@ void GameUdpSocket::closeImpl(int sessionId) {
             ++rit;
         }
     }
+    // Drop this endpoint's partially reassembled messages.
+    for (auto fit = _pendingFragments.begin(); fit != _pendingFragments.end();) {
+        if (fit.key().sender == endpointKey(endpoint)) {
+            fit = _pendingFragments.erase(fit);
+        } else {
+            ++fit;
+        }
+    }
+    const QString endpointPrefix = endpointKey(endpoint) + '/';
     for (auto sit = _lastReceivedSeq.begin(); sit != _lastReceivedSeq.end();) {
-        if ((sit.key() >> 8) == static_cast<quint64>(sessionId)) {
+        if (sit.key().startsWith(endpointPrefix)) {
             sit = _lastReceivedSeq.erase(sit);
         } else {
             ++sit;
@@ -449,23 +462,32 @@ void GameUdpSocket::onReadyRead() {
 }
 
 void GameUdpSocket::bufferFragment(const GamePacket &pkt, const HostAddress &from) {
-    const FragmentKey key{pkt.session, pkt.channel, pkt.seq};
+    const FragmentKey key{endpointKey(from), pkt.session, pkt.channel, pkt.seq};
+    if (!_pendingFragments.contains(key) && _pendingFragments.size() >= 64) {
+        // Bound the table: evict an unrelated group, never the new one.
+        _pendingFragments.erase(_pendingFragments.begin());
+    }
     FragmentGroup &group = _pendingFragments[key];
-    if (group.parts.isEmpty()) {
+    if (group.parts.isEmpty() && !group.haveLast) {
         group.sender = from;
         group.first = pkt;
-        if (_pendingFragments.size() > 64) {
-            _pendingFragments.erase(_pendingFragments.begin());
-        }
     }
     if (pkt.isLastFragment()) {
         group.haveLast = true;
         group.lastIndex = pkt.fragmentIndex();
     }
     group.parts.insert(pkt.fragmentIndex(), pkt.payload);
+    // Complete only when every index 0..lastIndex is present exactly:
+    // a stray fragment with an index above lastIndex must not mask a
+    // missing one (parts.size() alone cannot tell the two apart).
     if (!group.haveLast
-            || static_cast<int>(group.parts.size()) < static_cast<int>(group.lastIndex) + 1) {
+            || static_cast<int>(group.parts.size()) != static_cast<int>(group.lastIndex) + 1) {
         return;
+    }
+    for (quint16 index = 0; index <= group.lastIndex; ++index) {
+        if (!group.parts.contains(index)) {
+            return;
+        }
     }
     QVector<GamePacket> fragments;
     fragments.reserve(group.parts.size());
@@ -491,42 +513,58 @@ void GameUdpSocket::dispatchReceived(const GamePacket &pkt, const HostAddress &f
         return;
     }
     const GameChannel ch = static_cast<GameChannel>(pkt.channel);
-    // Ack every (complete) Meta packet, even a retransmitted duplicate.
+    // Resolve the effective session BEFORE the sequence check and the
+    // ack (the sequence check itself is keyed by sender endpoint and
+    // wire session - see _lastReceivedSeq). On the server the effective
+    // id is the one opened for this endpoint (allocating it on first
+    // contact); a wire id owned by a different endpoint is dropped
+    // before any ack is sent.
+    int effectiveSession = static_cast<int>(pkt.session);
+    if (_serverMode) {
+        const auto known = _endpointToSession.constFind(endpointKey(from));
+        if (known != _endpointToSession.constEnd()) {
+            effectiveSession = known.value();
+            if (pkt.session != 0 && pkt.session != effectiveSession) {
+                const auto owner = _sessionToEndpoint.constFind(static_cast<int>(pkt.session));
+                if (owner != _sessionToEndpoint.constEnd() && owner.value() != from) {
+                    ++_dropped;
+                    return;
+                }
+            }
+        } else {
+            int sessionId = static_cast<int>(pkt.session);
+            if (sessionId != 0 && _sessionToEndpoint.contains(sessionId)) {
+                ++_dropped;
+                return;
+            }
+            if (sessionId == 0) {
+                sessionId = _nextSessionId++;
+                while (_sessionToEndpoint.contains(sessionId)) {
+                    sessionId = _nextSessionId++;
+                }
+            }
+            effectiveSession = sessionId;
+            _endpointToSession.insert(endpointKey(from), sessionId);
+            _sessionToEndpoint.insert(sessionId, from);
+            emit sessionOpened(sessionId, from);
+        }
+    }
+    // Ack every (complete) Meta packet, even a retransmitted duplicate;
+    // the ack echoes the wire session so the sender's reliable cache
+    // (keyed by wire session) is drained by it.
     if (ch == GameChannel::Meta) {
         sendAck(from, pkt.seq, pkt.session);
     }
     // In-order, latest-wins: drop duplicates / late sequence numbers.
-    const quint64 seqKey = sessionChannelKey(pkt.session, ch);
+    // Keyed by (sender endpoint, wire session, channel) - see the
+    // _lastReceivedSeq declaration.
+    const QString seqKey = endpointKey(from) + '/' + QString::number(pkt.session)
+                           + '/' + QString::number(static_cast<unsigned int>(ch));
     if (_lastReceivedSeq.contains(seqKey) && pkt.seq <= _lastReceivedSeq.value(seqKey)) {
         return;
     }
-    if (_serverMode && pkt.session != 0) {
-        // A session id claimed by a different endpoint is not ours.
-        const auto known = _sessionToEndpoint.constFind(static_cast<int>(pkt.session));
-        if (known != _sessionToEndpoint.constEnd() && known.value() != from) {
-            ++_dropped;
-            return;
-        }
-    }
     _lastReceivedSeq[seqKey] = pkt.seq;
-    // The session reported to the application is the one the server
-    // actually opened for this endpoint: a wire session id of 0 (or one
-    // already taken by another endpoint) is replaced by the allocated id,
-    // so packetReceived() and sessionOpened() always agree.
-    int effectiveSession = static_cast<int>(pkt.session);
-    if (_serverMode && !_endpointToSession.contains(endpointKey(from))) {
-        int sessionId = static_cast<int>(pkt.session);
-        if (sessionId == 0 || _sessionToEndpoint.contains(sessionId)) {
-            sessionId = _nextSessionId++;
-            while (_sessionToEndpoint.contains(sessionId)) {
-                sessionId = _nextSessionId++;
-            }
-        }
-        effectiveSession = sessionId;
-        _endpointToSession.insert(endpointKey(from), sessionId);
-        _sessionToEndpoint.insert(sessionId, from);
-        emit sessionOpened(sessionId, from);
-    }
+    // packetReceived() and sessionOpened() always agree on the id.
     emit packetReceived(effectiveSession, ch, pkt);
 }
 

@@ -139,6 +139,12 @@ bool GamePacket::parseDatagram(const QByteArray &in, GamePacket &out) {
     bool isFragment = false;
     bool isLast = false;
     if (frag != 0) {
+        // The encoding is ((index + 1) << 1) | isLast, so frag == 1
+        // ((0 << 1) | 1) encodes no index at all and is invalid; the
+        // CRC does not cover the frag tail, so it must be rejected here.
+        if ((frag >> 1) == 0) {
+            return false;
+        }
         isFragment = true;
         isLast = (frag & 1) != 0;
         index = static_cast<quint16>((frag >> 1) - 1);
