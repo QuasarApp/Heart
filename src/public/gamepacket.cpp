@@ -94,7 +94,7 @@ QByteArray GamePacket::serialize() const {
     out[3] = static_cast<char>(channel);
     putU32(out, 4, session);
     putU32(out, 8, seq);
-    putU16(out, 12, cmd);
+    putU16(out, 12, payloadCommand);
     out.replace(static_cast<int>(headerSize()), payload.size(), payload);
     // The CRC field is still zero here, so calcCrc() hashes exactly the
     // bytes the receiver hashes after zeroing the field back.
@@ -155,7 +155,7 @@ bool GamePacket::parseDatagram(const QByteArray &in, GamePacket &out) {
     parsed.channel = channel;
     parsed.session = getU32(in, 4);
     parsed.seq = getU32(in, 8);
-    parsed.cmd = getU16(in, 12);
+    parsed.payloadCommand = getU16(in, 12);
     parsed.crc = getU16(in, 14);
     parsed.payload = in.mid(static_cast<int>(headerSize()),
                             in.size() - static_cast<int>(fixedSize()));
@@ -215,7 +215,7 @@ bool GamePacket::reassemble(const QVector<GamePacket> &fragments, GamePacket &ou
     for (const GamePacket &fragment : fragments) {
         if (!fragment.isFragment()
                 || fragment.session != first.session || fragment.channel != first.channel
-                || fragment.version != first.version || fragment.cmd != first.cmd
+                || fragment.version != first.version || fragment.payloadCommand != first.payloadCommand
                 || fragment.seq != first.seq
                 || (fragment.isLastFragment() != (fragment.fragmentIndex() == count - 1))) {
             return false;

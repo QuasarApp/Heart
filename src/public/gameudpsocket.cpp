@@ -252,7 +252,7 @@ void GameUdpSocket::sendToImpl(int sessionId, GameChannel ch, quint16 cmd,
     packet.version = _relayMode ? GamePacket::RelayVersion : GamePacket::Version;
     packet.channel = static_cast<quint8>(ch);
     packet.session = wireSession;
-    packet.cmd = cmd;
+    packet.payloadCommand = cmd;
     packet.payload = payload;
     packet.seq = _sendSeq.value(sessionChannelKey(wireSession, ch), 0);
     ++_sendSeq[sessionChannelKey(wireSession, ch)];
@@ -276,7 +276,7 @@ void GameUdpSocket::sendBroadcastImpl(GameChannel ch, quint16 cmd, const QByteAr
         packet.version = _relayMode ? GamePacket::RelayVersion : GamePacket::Version;
         packet.channel = static_cast<quint8>(ch);
         packet.session = 0; // broadcast
-        packet.cmd = cmd;
+        packet.payloadCommand = cmd;
         packet.payload = payload;
         packet.seq = _sendSeq.value(sessionChannelKey(0, ch), 0);
         ++_sendSeq[sessionChannelKey(0, ch)];
@@ -334,7 +334,7 @@ void GameUdpSocket::sendAck(const HostAddress &to, quint32 ackedSeq, quint32 ses
     ack.version = GamePacket::Version;
     ack.channel = static_cast<quint8>(GameChannel::Meta);
     ack.session = session;
-    ack.cmd = GamePacket::AckCmd;
+    ack.payloadCommand = GamePacket::AckCmd;
     ack.payload = QByteArray(4, '\0');
     putU32be(ack.payload, 0, ackedSeq);
     ack.seq = _sendSeq.value(sessionChannelKey(session, GameChannel::Meta), 0);
@@ -449,7 +449,7 @@ void GameUdpSocket::onReadyRead() {
             continue;
         }
         const HostAddress from(sender, senderPort);
-        if (packet.cmd == GamePacket::AckCmd
+        if (packet.payloadCommand == GamePacket::AckCmd
                 && packet.channel == static_cast<quint8>(GameChannel::Meta)
                 && packet.payload.size() == 4) {
             const quint32 ackedSeq = getU32be(packet.payload, 0);

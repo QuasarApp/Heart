@@ -8,8 +8,8 @@
 #ifndef GAMEPACKET_H
 #define GAMEPACKET_H
 
+#include "abstractdata.h"
 #include "heart_global.h"
-#include "streambase.h"
 
 #include <QByteArray>
 #include <QMetaType>
@@ -69,18 +69,21 @@ enum class GameChannel : quint8 {
  * rebuild one from a received packet, so the Heart `Package` header /
  * hash validation is shared with the TCP path.
  *
- * Like every serialized Heart type, GamePacket derives from
- * `QH::StreamBase`: `toBytes()` / `fromBytes()` (the `StreamBase`
+ * GamePacket derives from `QH::PKG::AbstractData` (and therefore
+ * `QH::StreamBase`): `toBytes()` / `fromBytes()` (the `StreamBase`
  * interface) serialize the datagram, with `fromStream()` /
  * `toStream()` writing the fixed binary layout above through raw
  * reads/writes (not the typed `QDataStream` operators, which would
- * add length prefixes and break the framing). The strict
+ * add length prefixes and break the framing). `QH_PACKAGE("GamePacket")`
+ * supplies the AbstractData command interface; `payloadCommand` is the
+ * application package command carried at wire offset 12. The strict
  * `fromBytes(const QByteArray &)` below hides `StreamBase::fromBytes`
  * on purpose: it returns false and leaves *this unchanged on a bad
  * datagram instead of asserting, which is what the UDP receive path
  * needs.
  */
-class HEARTSHARED_EXPORT GamePacket : public StreamBase {
+class HEARTSHARED_EXPORT GamePacket : public PKG::AbstractData {
+    QH_PACKAGE("GamePacket")
 public:
     /// The section 3.4.1 magic, "EC" @ offset 0.
     static constexpr quint16 Magic = 0x4543;
@@ -107,7 +110,7 @@ public:
     quint8 channel = 0; //!< QH::GameChannel
     quint32 session = 0;
     quint32 seq = 0;
-    quint16 cmd = 0;
+    quint16 payloadCommand = 0; //!< application package command (wire offset 12)
     quint16 crc = 0;
     QByteArray payload;
 

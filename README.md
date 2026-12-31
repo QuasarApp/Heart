@@ -158,12 +158,13 @@ public:
 The UDP path uses the same Heart interfaces as the TCP path, not
 parallel ones:
 
-- `QH::GamePacket` (`StreamBase`) - the §3.4.1 datagram framing:
+- `QH::GamePacket` (`PKG::AbstractData`, hence `StreamBase`) - the §3.4.1 datagram framing:
   magic `0x4543`, version, channel (`QH::GameChannel`), session,
-  per-(session, channel) sequence, `cmd` (the `QH_PACKAGE` hash16),
-  crc16, payload and a 2-byte fragment tail. `maxPayload() == 1182`
+  per-(session, channel) sequence, `payloadCommand` (the wire `cmd`, a
+  `QH_PACKAGE` hash16), crc16, payload and a 2-byte fragment tail. `maxPayload() == 1182`
   (1200 - 16 header - 2 frag); `split()` / `reassemble()` cut and
-  rebuild fragmented payloads.
+  rebuild fragmented payloads. `QH_PACKAGE("GamePacket")` supplies the
+  AbstractData command interface.
 - `QH::GamePacketParser` (`iParser`) - the node-less UDP parser:
   `registerPackageType<T>()` / `genPackage()` / `checkCommand()` are
   inherited from `iParser`; `parse()` rebuilds the Heart `Package`

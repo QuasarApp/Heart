@@ -59,14 +59,14 @@ bool GamePacketParser::parse(const GamePacket &pkt, QSharedPointer<PKG::Abstract
     // calcHash) is recomputed and validated by Package::isValid().
     Package package;
     package.data = pkt.payload;
-    package.hdr.command = pkt.cmd;
+    package.hdr.command = pkt.payloadCommand;
     package.hdr.size = static_cast<unsigned int>(pkt.payload.size());
     package.hdr.hash = package.calcHash();
     if (!package.isValid()) {
         return false;
     }
 
-    auto data = genPackage(pkt.cmd);
+    auto data = genPackage(pkt.payloadCommand);
     if (!data) {
         ++_unknownCommandCount;
         return false;

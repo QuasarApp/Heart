@@ -57,7 +57,7 @@ public:
     QString parserId() const override;
 
     /**
-     * @brief parse creates the registered AbstractData for `pkt.cmd`
+     * @brief parse creates the registered AbstractData for `pkt.payloadCommand`
      *        and fills it from `pkt.payload` through the Heart
      *        `Package` (see the class doc), dispatching it through
      *        `parsePackage()`. On success `out` holds the new object;

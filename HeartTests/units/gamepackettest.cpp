@@ -96,7 +96,7 @@ QH::GamePacket makePacket(quint8 channel, quint32 session, quint32 seq, quint16 
     packet.channel = channel;
     packet.session = session;
     packet.seq = seq;
-    packet.cmd = cmd;
+    packet.payloadCommand = cmd;
     packet.payload = payload;
     return packet;
 }
@@ -107,10 +107,14 @@ void roundTripTest() {
     QCOMPARE(QH::GamePacket::fixedSize(), 18u);
     QCOMPARE(QH::GamePacket::maxPayload(), 1182u);
 
-    // GamePacket is a StreamBase: toBytes() returns the datagram.
+    // GamePacket is an AbstractData (and therefore a StreamBase):
+    // toBytes() returns the datagram and QH_PACKAGE supplies cmd().
+    static_assert(std::is_base_of_v<QH::PKG::AbstractData, QH::GamePacket>);
     static_assert(std::is_base_of_v<QH::StreamBase, QH::GamePacket>);
     const auto packet = makePacket(1, 42, 7, 0x1234, QByteArray("hello"));
     QVERIFY(packet.isValid());
+    QCOMPARE(packet.cmd(), QH::GamePacket::command());
+    QCOMPARE(packet.cmdString(), QStringLiteral("GamePacket"));
     const QByteArray datagram = packet.toBytes();
     QCOMPARE(datagram.size(), 18 + 5);
     QCOMPARE(static_cast<quint16>((static_cast<quint8>(datagram[0]) << 8)
@@ -122,7 +126,7 @@ void roundTripTest() {
     QVERIFY(parsed.fromBytes(datagram));
     QCOMPARE(parsed.session, quint32(42));
     QCOMPARE(parsed.seq, quint32(7));
-    QCOMPARE(parsed.cmd, quint16(0x1234));
+    QCOMPARE(parsed.payloadCommand, quint16(0x1234));
     QCOMPARE(parsed.payload, QByteArray("hello"));
     QVERIFY(!parsed.isFragment());
     QVERIFY(!parsed.isLastFragment());
@@ -180,7 +184,7 @@ void fragmentationTest() {
     QVERIFY(QH::GamePacket::reassemble(shuffled, reassembled));
     QCOMPARE(reassembled.payload, big);
     QCOMPARE(reassembled.session, quint32(9));
-    QCOMPARE(reassembled.cmd, quint16(0xABCD));
+    QCOMPARE(reassembled.payloadCommand, quint16(0xABCD));
     QVERIFY(!reassembled.isFragment());
 
     // A missing fragment and a duplicate must not reassemble.
@@ -328,7 +332,7 @@ void socketTest() {
     QObject::connect(&server, &QH::GameUdpSocket::packetReceived,
                      [&](int, QH::GameChannel, const QH::GamePacket &pkt) {
                          QSharedPointer<QH::PKG::AbstractData> data;
-                         if (pkt.cmd == TestPackage::command() && parser.parse(pkt, data)) {
+                         if (pkt.payloadCommand == TestPackage::command() && parser.parse(pkt, data)) {
                              serverText = static_cast<TestPackage *>(data.data())->text;
                          }
                      });
@@ -346,7 +350,7 @@ void socketTest() {
     QObject::connect(&server, &QH::GameUdpSocket::packetReceived,
                      [&](int, QH::GameChannel, const QH::GamePacket &pkt) {
                          QSharedPointer<QH::PKG::AbstractData> data;
-                         if (pkt.cmd == MultiVersionTestPackage::command()
+                         if (pkt.payloadCommand == MultiVersionTestPackage::command()
                                  && parser.parse(pkt, data)) {
                              auto multi = static_cast<MultiVersionTestPackage *>(data.data());
                              multiV1 = multi->v1;
