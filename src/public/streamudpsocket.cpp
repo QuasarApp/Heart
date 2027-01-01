@@ -51,6 +51,9 @@ bool toStreamPackage(const PKG::AbstractData *data, Package &package) {
 constexpr int StreamUdpSocket::kMaxRetransmits;
 constexpr int StreamUdpSocket::kRetransmitIntervalMs;
 constexpr int StreamUdpSocket::kReliableCacheSize;
+constexpr int StreamUdpSocket::kMaxFragmentGroups;
+constexpr int StreamUdpSocket::kFragmentTimeoutMs;
+constexpr int StreamUdpSocket::kMaxReassemblyBytes;
 
 uint qHash(const StreamUdpSocket::ReliableKey &key) {
     return qHash(key.destination.toString())
@@ -104,8 +107,7 @@ void StreamUdpSocket::sendTo(int sessionId, StreamChannel ch, const QByteArray &
 void StreamUdpSocket::sendTo(int sessionId, StreamChannel ch, quint16 cmd,
                            const QByteArray &payload) {
     asyncLauncher([this, sessionId, ch, cmd, payload]() {
-        sendToImpl(sessionId, ch, cmd, payload);
-        return true;
+        return sendToImpl(sessionId, ch, cmd, payload);
     });
 }
 
@@ -115,8 +117,7 @@ void StreamUdpSocket::sendBroadcast(StreamChannel ch, const QByteArray &payload)
 
 void StreamUdpSocket::sendBroadcast(StreamChannel ch, quint16 cmd, const QByteArray &payload) {
     asyncLauncher([this, ch, cmd, payload]() {
-        sendBroadcastImpl(ch, cmd, payload);
-        return true;
+        return sendBroadcastImpl(ch, cmd, payload);
     });
 }
 
@@ -131,9 +132,11 @@ unsigned int StreamUdpSocket::sendData(const PKG::AbstractData *data, int sessio
         return 0;
     }
     const unsigned int hash = package.hdr.hash;
+    // The job result is the real send result: a closed socket, an
+    // unknown session or a failed writeDatagram() reports 0, not the
+    // hash of a package that never went out.
     return asyncLauncher([this, sessionId, ch, package]() {
-        sendToImpl(sessionId, ch, package.hdr.command, package.data);
-        return true;
+        return sendToImpl(sessionId, ch, package.hdr.command, package.data);
     }, true) ? hash : 0u;
 }
 
@@ -147,8 +150,7 @@ unsigned int StreamUdpSocket::sendData(const PKG::AbstractData *data, StreamChan
     }
     const unsigned int hash = package.hdr.hash;
     return asyncLauncher([this, ch, package]() {
-        sendBroadcastImpl(ch, package.hdr.command, package.data);
-        return true;
+        return sendBroadcastImpl(ch, package.hdr.command, package.data);
     }, true) ? hash : 0u;
 }
 
@@ -173,11 +175,40 @@ void StreamUdpSocket::setRelay(bool relayMode, quint32 relaySessionId) {
     });
 }
 
+// The state-reading getters run on the owner thread: the mutable
+// state (the relay flags, the QUdpSocket object) is only touched
+// there. asyncLauncher() executes the job directly when the caller is
+// already on the owner thread (or there is no thread at all), so this
+// never deadlocks; a failed dispatch leaves the default value.
+bool StreamUdpSocket::relayMode() const {
+    bool result = _relayMode;
+    asyncLauncher([this, &result]() {
+        result = _relayMode;
+        return true;
+    }, true);
+    return result;
+}
+
+quint32 StreamUdpSocket::relaySessionId() const {
+    quint32 result = _relaySessionId;
+    asyncLauncher([this, &result]() {
+        result = _relaySessionId;
+        return true;
+    }, true);
+    return result;
+}
+
 HostAddress StreamUdpSocket::localAddress() const {
-    if (_socket) {
-        return HostAddress(_socket->localAddress(), _socket->localPort());
-    }
-    return HostAddress();
+    HostAddress result;
+    asyncLauncher([this, &result]() {
+        if (_socket) {
+            result = HostAddress(_socket->localAddress(), _socket->localPort());
+        } else {
+            result = HostAddress();
+        }
+        return true;
+    }, true);
+    return result;
 }
 
 void StreamUdpSocket::ensureSocket() {
@@ -225,80 +256,104 @@ void StreamUdpSocket::setRelayImpl(bool relayMode, quint32 relaySessionId) {
     _relaySessionId = relaySessionId;
 }
 
-void StreamUdpSocket::sendToImpl(int sessionId, StreamChannel ch, quint16 cmd,
-                               const QByteArray &payload) {
+void StreamUdpSocket::applyFraming(StreamPacket &packet) const {
+    // The single place the wire header is finalized. In relay mode every
+    // outgoing packet (send, broadcast, ack, retransmit) carries version
+    // 2 and the relay session, so the sequence numbers and the reliable
+    // cache keys - which use the packet's final session - stay consistent.
+    if (_relayMode) {
+        packet.version = StreamPacket::RelayVersion;
+        packet.session = _relaySessionId;
+    } else {
+        packet.version = StreamPacket::Version;
+    }
+}
+
+bool StreamUdpSocket::sendToImpl(int sessionId, StreamChannel ch, quint16 cmd,
+                                 const QByteArray &payload) {
     if (_closed || !_socket) {
-        return;
+        return false;
     }
     HostAddress destination;
-    quint32 wireSession = static_cast<quint32>(sessionId);
     if (_serverMode) {
         if (!_sessionToEndpoint.contains(sessionId)) {
-            return;
+            return false;
         }
         destination = _sessionToEndpoint.value(sessionId);
     } else {
         if (!_hasPeer) {
-            return;
+            return false;
         }
         // Client side: the explicit @a sessionId is the wire session id
         // (0 lets the server allocate one on first contact).
         destination = _peer;
     }
-    if (_relayMode) {
-        wireSession = _relaySessionId;
-    }
     StreamPacket packet;
-    packet.version = _relayMode ? StreamPacket::RelayVersion : StreamPacket::Version;
     packet.channel = static_cast<quint8>(ch);
-    packet.session = wireSession;
+    packet.session = static_cast<quint32>(sessionId);
     packet.payloadCommand = cmd;
     packet.payload = payload;
-    packet.seq = _sendSeq.value(sessionChannelKey(wireSession, ch), 0);
-    ++_sendSeq[sessionChannelKey(wireSession, ch)];
+    applyFraming(packet); // version + the relay session in relay mode
+    // The sequence and the reliable cache are keyed by the final wire
+    // session (the relay session in relay mode).
+    packet.seq = _sendSeq.value(sessionChannelKey(packet.session, ch), 0);
+    ++_sendSeq[sessionChannelKey(packet.session, ch)];
     if (ch == StreamChannel::Meta) {
         ReliableEntry entry;
         entry.packet = packet;
         entry.destination = destination;
         entry.deadlineMs = QDateTime::currentMSecsSinceEpoch() + kRetransmitIntervalMs;
-        cacheReliable(ReliableKey{destination, packet.seq, wireSession}, entry);
+        cacheReliable(ReliableKey{destination, packet.seq, packet.session}, entry);
     }
-    sendDatagrams(packet, destination);
+    return sendDatagrams(packet, destination);
 }
 
-void StreamUdpSocket::sendBroadcastImpl(StreamChannel ch, quint16 cmd, const QByteArray &payload) {
+bool StreamUdpSocket::sendBroadcastImpl(StreamChannel ch, quint16 cmd, const QByteArray &payload) {
     if (_closed || !_socket || !_serverMode) {
-        return;
+        return false;
     }
     const QVector<HostAddress> destinations = _sessionToEndpoint.values();
+    if (destinations.isEmpty()) {
+        return false; // nothing to broadcast to
+    }
+    bool allSent = true;
     for (const HostAddress &destination : destinations) {
         StreamPacket packet;
-        packet.version = _relayMode ? StreamPacket::RelayVersion : StreamPacket::Version;
         packet.channel = static_cast<quint8>(ch);
-        packet.session = 0; // broadcast
+        packet.session = 0; // broadcast; applyFraming() rewrites it in relay mode
         packet.payloadCommand = cmd;
         packet.payload = payload;
-        packet.seq = _sendSeq.value(sessionChannelKey(0, ch), 0);
-        ++_sendSeq[sessionChannelKey(0, ch)];
+        applyFraming(packet);
+        // The broadcast sequence and cache use the final wire session
+        // too: in relay mode it is the relay session, not 0.
+        packet.seq = _sendSeq.value(sessionChannelKey(packet.session, ch), 0);
+        ++_sendSeq[sessionChannelKey(packet.session, ch)];
         if (ch == StreamChannel::Meta) {
             ReliableEntry entry;
             entry.packet = packet;
             entry.destination = destination;
             entry.deadlineMs = QDateTime::currentMSecsSinceEpoch() + kRetransmitIntervalMs;
-            cacheReliable(ReliableKey{destination, packet.seq, 0}, entry);
+            cacheReliable(ReliableKey{destination, packet.seq, packet.session}, entry);
         }
-        sendDatagrams(packet, destination);
+        if (!sendDatagrams(packet, destination)) {
+            allSent = false;
+        }
     }
+    return allSent;
 }
 
 void StreamUdpSocket::cacheReliable(const ReliableKey &key, const ReliableEntry &entry) {
+    const bool isNew = !_reliableCache.contains(key);
     uncacheReliable(key);
     _reliableCache.insert(key, entry);
     _reliableOrder.push_back(key);
+    if (isNew) {
+        ++_pendingReliable;
+    }
     while (_reliableCache.size() > kReliableCacheSize) {
-        const ReliableKey oldest = _reliableOrder.front();
-        _reliableOrder.pop_front();
-        _reliableCache.remove(oldest);
+        // uncacheReliable() removes the key from both the cache and the
+        // LRU order (the front entry is the oldest).
+        uncacheReliable(_reliableOrder.front());
     }
 }
 
@@ -307,6 +362,7 @@ void StreamUdpSocket::uncacheReliable(const ReliableKey &key) {
         return;
     }
     _reliableOrder.remove(key);
+    --_pendingReliable;
 }
 
 bool StreamUdpSocket::sendDatagrams(const StreamPacket &packet, const HostAddress &destination) {
@@ -331,14 +387,17 @@ void StreamUdpSocket::sendAck(const HostAddress &to, quint32 ackedSeq, quint32 s
         return;
     }
     StreamPacket ack;
-    ack.version = StreamPacket::Version;
     ack.channel = static_cast<quint8>(StreamChannel::Meta);
     ack.session = session;
     ack.payloadCommand = StreamPacket::AckCmd;
     ack.payload = QByteArray(4, '\0');
     putU32be(ack.payload, 0, ackedSeq);
-    ack.seq = _sendSeq.value(sessionChannelKey(session, StreamChannel::Meta), 0);
-    ++_sendSeq[sessionChannelKey(session, StreamChannel::Meta)];
+    // The ack uses the same relay-aware header as normal sends: version 2
+    // and the relay session in relay mode, so the peer matches it against
+    // its reliable cache (keyed by the wire session it sent).
+    applyFraming(ack);
+    ack.seq = _sendSeq.value(sessionChannelKey(ack.session, StreamChannel::Meta), 0);
+    ++_sendSeq[sessionChannelKey(ack.session, StreamChannel::Meta)];
     sendDatagrams(ack, to);
 }
 
@@ -425,6 +484,7 @@ void StreamUdpSocket::closeImpl() {
     _endpointToSession.clear();
     _reliableCache.clear();
     _reliableOrder.clear();
+    _pendingReliable = 0;
     _pendingFragments.clear();
     for (int sessionId : sessions) {
         emit sessionClosed(sessionId, StreamCloseReason::Local);
@@ -463,20 +523,56 @@ void StreamUdpSocket::onReadyRead() {
 
 void StreamUdpSocket::bufferFragment(const StreamPacket &pkt, const HostAddress &from) {
     const FragmentKey key{endpointKey(from), pkt.session, pkt.channel, pkt.seq};
-    if (!_pendingFragments.contains(key) && _pendingFragments.size() >= 64) {
-        // Bound the table: evict an unrelated group, never the new one.
-        _pendingFragments.erase(_pendingFragments.begin());
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (!_pendingFragments.contains(key)) {
+        // Inactivity eviction: a group that received no fragment for
+        // kFragmentTimeoutMs is dropped, so a sender that varies its
+        // sequence numbers cannot pin the table forever.
+        for (auto it = _pendingFragments.begin(); it != _pendingFragments.end();) {
+            if (now - it.value().lastUpdateMs > kFragmentTimeoutMs) {
+                it = _pendingFragments.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        // Bound the table: evict the least recently updated group,
+        // never the new one.
+        while (_pendingFragments.size() >= kMaxFragmentGroups) {
+            auto oldest = _pendingFragments.begin();
+            for (auto it = _pendingFragments.begin(); it != _pendingFragments.end(); ++it) {
+                if (it.value().lastUpdateMs < oldest.value().lastUpdateMs) {
+                    oldest = it;
+                }
+            }
+            _pendingFragments.erase(oldest);
+        }
     }
     FragmentGroup &group = _pendingFragments[key];
     if (group.parts.isEmpty() && !group.haveLast) {
         group.sender = from;
         group.first = pkt;
     }
+    group.lastUpdateMs = now;
+    // Per-group resource bounds: one remote sender must not be able to
+    // grow a single group (or the whole table) without limit. A fragment
+    // over either bound drops the entire group - the memory bound is
+    // what matters, the sender can retransmit smaller messages.
+    const auto existing = group.parts.constFind(pkt.fragmentIndex());
+    if (existing != group.parts.constEnd()) {
+        group.totalBytes -= static_cast<quint64>(existing.value().size());
+    } else if (group.parts.size() >= static_cast<int>(StreamPacket::maxFragmentCount())
+               || group.totalBytes + static_cast<quint64>(pkt.payload.size())
+                          > static_cast<quint64>(kMaxReassemblyBytes)) {
+        _pendingFragments.remove(key);
+        ++_dropped;
+        return;
+    }
     if (pkt.isLastFragment()) {
         group.haveLast = true;
         group.lastIndex = pkt.fragmentIndex();
     }
     group.parts.insert(pkt.fragmentIndex(), pkt.payload);
+    group.totalBytes += static_cast<quint64>(pkt.payload.size());
     // Complete only when every index 0..lastIndex is present exactly:
     // a stray fragment with an index above lastIndex must not mask a
     // missing one (parts.size() alone cannot tell the two apart).
@@ -524,12 +620,13 @@ void StreamUdpSocket::dispatchReceived(const StreamPacket &pkt, const HostAddres
         const auto known = _endpointToSession.constFind(endpointKey(from));
         if (known != _endpointToSession.constEnd()) {
             effectiveSession = known.value();
-            if (pkt.session != 0 && pkt.session != effectiveSession) {
-                const auto owner = _sessionToEndpoint.constFind(static_cast<int>(pkt.session));
-                if (owner != _sessionToEndpoint.constEnd() && owner.value() != from) {
-                    ++_dropped;
-                    return;
-                }
+            // A known endpoint may use wire session 0 (unnumbered) or its
+            // own effective session; every other non-zero wire session is
+            // dropped - even when no other endpoint owns it, an unrelated
+            // session must not be delivered under this endpoint's id.
+            if (pkt.session != 0 && pkt.session != static_cast<quint32>(effectiveSession)) {
+                ++_dropped;
+                return;
             }
         } else {
             int sessionId = static_cast<int>(pkt.session);

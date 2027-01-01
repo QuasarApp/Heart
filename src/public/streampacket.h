@@ -104,6 +104,18 @@ public:
     static constexpr unsigned int fixedSize() { return headerSize() + fragFieldSize(); }
     /// MTU-safe payload budget: 1200 - 18 = 1182.
     static constexpr unsigned int maxPayload() { return 1200 - fixedSize(); }
+    /// Largest fragment index the 16-bit frag field can encode: the
+    /// encoding ((index + 1) << 1) | isLast must fit in a quint16, so
+    /// index + 1 <= 32767 and the largest index is 32766.
+    static constexpr quint16 maxFragmentIndex() { return 32766; }
+    /// Largest number of fragments split() can encode (indices 0..32766).
+    static constexpr unsigned int maxFragmentCount() { return 32767; }
+    /// Largest payload split() accepts: maxFragmentCount() * maxPayload().
+    /// A larger payload cannot be numbered with the 16-bit frag field and
+    /// split() rejects it (an empty result) instead of wrapping the index.
+    static constexpr unsigned int maxSplitPayload() {
+        return maxFragmentCount() * maxPayload();
+    }
 
     quint16 magic = Magic;
     quint8 version = Version;

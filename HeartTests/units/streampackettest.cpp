@@ -194,6 +194,20 @@ void fragmentationTest() {
     QVector<QH::StreamPacket> duplicate = fragments;
     duplicate[1] = duplicate[0];
     QVERIFY(!QH::StreamPacket::reassemble(duplicate, reassembled));
+
+    // split() rejects a payload that needs more fragments than the 16-bit
+    // frag field can number, instead of wrapping the fragment index.
+    const QByteArray overLimit(static_cast<int>(QH::StreamPacket::maxSplitPayload()) + 1, 'y');
+    const auto tooBig = makePacket(0, 1, 1, 0x1111, overLimit);
+    QVERIFY(QH::StreamPacket::split(tooBig).isEmpty());
+    // The boundary itself is still splittable: exactly maxFragmentCount()
+    // fragments with the largest encodable index on the last one.
+    const QByteArray atLimit(static_cast<int>(QH::StreamPacket::maxSplitPayload()), 'z');
+    const auto boundary = makePacket(0, 1, 1, 0x1111, atLimit);
+    const QVector<QH::StreamPacket> boundaryFrags = QH::StreamPacket::split(boundary);
+    QCOMPARE(boundaryFrags.size(), static_cast<int>(QH::StreamPacket::maxFragmentCount()));
+    QVERIFY(boundaryFrags.last().isLastFragment());
+    QCOMPARE(boundaryFrags.last().fragmentIndex(), QH::StreamPacket::maxFragmentIndex());
 }
 
 void parserTest() {
@@ -301,6 +315,15 @@ void socketTest() {
     QVERIFY(waitUntil([&] { return serverOpenedSession == 1
                                    && serverGot == QByteArray("zero-again"); }));
 
+    // A known endpoint may NOT use an unrelated non-zero wire session:
+    // only wire session 0 or its own effective session (1) is accepted,
+    // every other non-zero session is dropped even when no endpoint
+    // owns it.
+    const quint64 droppedBefore = server.droppedCount();
+    client.sendTo(77, QH::StreamChannel::Input, quint16(77), QByteArray("wrong-session"));
+    QVERIFY(waitUntil([&] { return server.droppedCount() > droppedBefore; }));
+    QVERIFY(serverGot != QByteArray("wrong-session"));
+
     QByteArray clientGot;
     QObject::connect(&client, &QH::StreamUdpSocket::packetReceived,
                      [&](int, QH::StreamChannel, const QH::StreamPacket &pkt) {
@@ -396,6 +419,76 @@ void socketTest() {
     server.close(1);
     client.close();
     server.close();
+
+    // sendData() propagates the real send result, not just the dispatch:
+    // 0 when the send actually failed.
+    TestPackage failPkg;
+    failPkg.text = QStringLiteral("fail");
+    // Unknown server session.
+    QCOMPARE(server.sendData(&failPkg, 9999, QH::StreamChannel::Chat), 0u);
+    // Neither bound nor connected: no socket, closed.
+    QH::StreamUdpSocket unbound;
+    QCOMPARE(unbound.sendData(&failPkg, 0, QH::StreamChannel::Chat), 0u);
+    QCOMPARE(unbound.sendData(&failPkg, QH::StreamChannel::Chat), 0u);
+    // Closed after a successful bind.
+    QH::StreamUdpSocket tempServer;
+    QVERIFY(tempServer.bind(QH::HostAddress(TEST_LOCAL_HOST, TEST_PORT + 23)));
+    tempServer.close();
+    QCOMPARE(tempServer.sendData(&failPkg, 1, QH::StreamChannel::Chat), 0u);
+}
+
+void relayFramingTest() {
+    // Relay mode (section 3.9.5): every outgoing packet - send,
+    // broadcast, ack - uses the relay version and the relay session,
+    // and the sequence/cache state is keyed consistently by it.
+    constexpr int port = TEST_PORT + 24;
+    QH::StreamUdpSocket server;
+    QH::StreamUdpSocket client;
+    QVERIFY(server.bind(QH::HostAddress(TEST_LOCAL_HOST, port)));
+    QVERIFY(client.connectTo(QH::HostAddress(TEST_LOCAL_HOST, port)));
+
+    server.setRelay(true, 500);
+    client.setRelay(true, 500);
+    QCOMPARE(server.relayMode(), true);
+    QCOMPARE(server.relaySessionId(), quint32(500));
+
+    QByteArray serverGot;
+    QObject::connect(&server, &QH::StreamUdpSocket::packetReceived,
+                     [&](int, QH::StreamChannel, const QH::StreamPacket &pkt) {
+                         serverGot = pkt.payload;
+                     });
+    QByteArray clientGot;
+    quint8 clientGotVersion = 0;
+    quint32 clientGotSession = 0;
+    QObject::connect(&client, &QH::StreamUdpSocket::packetReceived,
+                     [&](int, QH::StreamChannel, const QH::StreamPacket &pkt) {
+                         clientGot = pkt.payload;
+                         clientGotVersion = pkt.version;
+                         clientGotSession = pkt.session;
+                     });
+
+    // The client opens the session with the relay framing.
+    client.sendTo(500, QH::StreamChannel::Input, quint16(77), QByteArray("relay-open"));
+    QVERIFY(waitUntil([&] { return serverGot == QByteArray("relay-open"); }));
+
+    // The broadcast in relay mode uses the relay version and the relay
+    // session, not session 0.
+    server.sendBroadcast(QH::StreamChannel::Chat, quint16(55), QByteArray("relay-all"));
+    QVERIFY(waitUntil([&] { return clientGot == QByteArray("relay-all"); }));
+    QCOMPARE(clientGotVersion, QH::StreamPacket::RelayVersion);
+    QCOMPARE(clientGotSession, quint32(500));
+
+    // A relayed Meta send is acknowledged with the same relay-aware
+    // header, and the ack drains the server's reliable cache (the cache
+    // and the ack are keyed by the relay session).
+    clientGot.clear();
+    server.sendTo(500, QH::StreamChannel::Meta, quint16(66), QByteArray("relay-meta"));
+    QVERIFY(waitUntil([&] { return clientGot == QByteArray("relay-meta"); }));
+    QVERIFY(waitUntil([&] { return server.pendingReliableCount() == 0; }));
+    QVERIFY(server.ackCount() >= 1);
+
+    client.close();
+    server.close();
 }
 
 void fragmentSenderIsolationTest() {
@@ -467,6 +560,7 @@ void StreamPacketTest::test() {
     fragmentationTest();
     parserTest();
     socketTest();
+    relayFramingTest();
     fragmentSenderIsolationTest();
     threadTest();
 }

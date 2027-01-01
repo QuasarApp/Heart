@@ -168,6 +168,13 @@ bool StreamPacket::parseDatagram(const QByteArray &in, StreamPacket &out) {
 
 QVector<StreamPacket> StreamPacket::split(const StreamPacket &whole) {
     QVector<StreamPacket> result;
+    if (whole.payload.size() > static_cast<int>(maxSplitPayload())) {
+        // The frag field encodes ((index + 1) << 1) | isLast in 16 bits:
+        // a payload needing more than maxFragmentCount() fragments cannot
+        // be numbered and is rejected with an empty result (senders must
+        // not wrap the fragment index).
+        return result;
+    }
     if (whole.payload.size() <= static_cast<int>(maxPayload())) {
         StreamPacket single = whole;
         single.clearFragment();

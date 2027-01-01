@@ -163,7 +163,9 @@ parallel ones:
   per-(session, channel) sequence, `payloadCommand` (the wire `cmd`, a
   `QH_PACKAGE` hash16), crc16, payload and a 2-byte fragment tail. `maxPayload() == 1182`
   (1200 - 16 header - 2 frag); `split()` / `reassemble()` cut and
-  rebuild fragmented payloads. `QH_PACKAGE("StreamPacket")` supplies the
+  rebuild fragmented payloads; `split()` rejects a payload needing more
+  fragments than the 16-bit frag field can number (`maxSplitPayload()`).
+  `QH_PACKAGE("StreamPacket")` supplies the
   AbstractData command interface.
 - `QH::StreamPacketParser` (`iParser`) - the node-less UDP parser:
   `registerPackageType<T>()` / `genPackage()` / `checkCommand()` are
@@ -175,8 +177,13 @@ parallel ones:
   provided IO thread, dispatched through `Async::asyncLauncher()`.
   Only the Meta channel is reliable (ack + retransmits); Snapshot,
   Input and Chat are fire-and-forget, in-order, latest-wins.
-  `sendData()` sends an `AbstractData` through `toPackage()`; received
-  datagrams arrive as `packetReceived()` and are parsed with
-  `StreamPacketParser`.
+  `sendData()` sends an `AbstractData` through `toPackage()` and returns
+  0 when the send actually failed; received datagrams arrive as
+  `packetReceived()` and are parsed with `StreamPacketParser`.
+  The state-reading getters are thread-safe (atomic counters; the relay
+  and local-address state is read on the IO thread). Fragment
+  reassembly is bounded per group (bytes / fragment count) with
+  inactivity eviction. Relay mode (`setRelay()`) applies version 2 and
+  the relay session consistently to sends, broadcasts and acks.
 
 For more information, see our QuasarApp Heart [documentation](https://quasarapp.github.io/Heart/) and the [API reference](https://quasarapp.github.io/Heart/api/).

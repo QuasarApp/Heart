@@ -17,6 +17,7 @@
 #include <QMap>
 #include <QMetaType>
 #include <QThread>
+#include <atomic>
 #include <list>
 
 class QUdpSocket;
@@ -52,7 +53,10 @@ enum class StreamCloseReason : quint8 {
  * `Async::asyncLauncher()` (awaiting for the bool-returning
  * bind/connectTo, fire-and-forget for sends), so the world tick never
  * blocks on the network. With no thread, everything runs on the
- * calling thread. Getters are plain reads, as with AbstractNode.
+ * calling thread. The state-reading getters are thread-safe: the
+ * counters are atomics, and `relayMode()` / `relaySessionId()` /
+ * `localAddress()` read the mutable state on the owner thread (never
+ * the `QUdpSocket` object from the caller thread).
  *
  * Session model: `bind()` is the server side - the first datagram
  * from an unknown endpoint opens a session (the packet's own session
@@ -77,6 +81,13 @@ public:
     static constexpr int kRetransmitIntervalMs = 50;
     /// Maximum reliable-send-cache entries (LRU eviction).
     static constexpr int kReliableCacheSize = 256;
+    /// Maximum partially reassembled message groups (bounded table).
+    static constexpr int kMaxFragmentGroups = 64;
+    /// A fragment group with no new fragment for this long is evicted.
+    static constexpr int kFragmentTimeoutMs = 10000;
+    /// Maximum total payload bytes one reassembly group may hold: a
+    /// remote sender must not be able to grow a group without bound.
+    static constexpr int kMaxReassemblyBytes = 4 * 1024 * 1024;
 
     explicit StreamUdpSocket(QThread *thread = nullptr);
     ~StreamUdpSocket() override;
@@ -115,18 +126,25 @@ public:
 
     /// Relay mode (section 3.9.5, M9): outgoing packets then use version 2
     /// and `relaySessionId` in the session field. The relay proxying
-    /// itself is M9; this only carries the mode state.
+    /// itself is M9; this only carries the mode state. The relay header
+    /// is applied by the single `applyFraming()` helper, so sends,
+    /// broadcasts, acks and their sequence/cache keys stay consistent.
     void setRelay(bool relayMode, quint32 relaySessionId);
-    bool relayMode() const { return _relayMode; }
-    quint32 relaySessionId() const { return _relaySessionId; }
+    /// Reads the relay state on the owner thread (thread-safe getter).
+    bool relayMode() const;
+    /// Reads the relay state on the owner thread (thread-safe getter).
+    quint32 relaySessionId() const;
 
-    /// The bound local address (valid after `bind()`).
+    /// The bound local address (valid after `bind()`). Reads the socket
+    /// on the owner thread, never from the caller thread.
     HostAddress localAddress() const;
 
-    quint64 droppedCount() const { return _dropped; }
-    quint64 retransmitCount() const { return _retransmits; }
-    quint64 ackCount() const { return _acks; }
-    int pendingReliableCount() const { return static_cast<int>(_reliableCache.size()); }
+    /// Statistics getters: the counters are updated on the IO thread and
+    /// read here lock-free (atomics).
+    quint64 droppedCount() const { return _dropped.load(); }
+    quint64 retransmitCount() const { return _retransmits.load(); }
+    quint64 ackCount() const { return _acks.load(); }
+    int pendingReliableCount() const { return _pendingReliable.load(); }
 
 signals:
     /// @brief packetReceived emitted for a complete (reassembled) packet.
@@ -178,15 +196,28 @@ private:
         quint16 lastIndex = 0; //!< valid when haveLast
         bool haveLast = false;
         QHash<quint16, QByteArray> parts;
+        quint64 totalBytes = 0; //!< bounded: at most kMaxReassemblyBytes
+        qint64 lastUpdateMs = 0; //!< for the inactivity eviction
     };
 
     bool bindImpl(const HostAddress &endpoint);
     bool connectToImpl(const HostAddress &endpoint);
-    void sendToImpl(int sessionId, StreamChannel ch, quint16 cmd, const QByteArray &payload);
-    void sendBroadcastImpl(StreamChannel ch, quint16 cmd, const QByteArray &payload);
+    /// @return true when every datagram of the (possibly fragmented)
+    ///         packet was written; false when the socket is closed, the
+    ///         session/peer is unknown or a write failed.
+    bool sendToImpl(int sessionId, StreamChannel ch, quint16 cmd, const QByteArray &payload);
+    /// @return true when every datagram was written to every known
+    ///         session; false when the socket is closed/not bound as a
+    ///         server, no session is known, or a write failed.
+    bool sendBroadcastImpl(StreamChannel ch, quint16 cmd, const QByteArray &payload);
     void closeImpl(int sessionId);
     void closeImpl();
     void setRelayImpl(bool relayMode, quint32 relaySessionId);
+    /// The single place the wire header is finalized: the version
+    /// (1, or 2 in relay mode) and the wire session (the relay session
+    /// in relay mode). Sends, broadcasts and acks all go through here,
+    /// and their sequence/cache keys use the packet's final session.
+    void applyFraming(StreamPacket &packet) const;
 
     void ensureSocket();
     void ensureRetransmitTimer();
@@ -223,9 +254,12 @@ private:
     QHash<ReliableKey, ReliableEntry> _reliableCache; //!< reliable send cache
     std::list<ReliableKey> _reliableOrder; //!< LRU insertion order of _reliableCache
     QHash<FragmentKey, FragmentGroup> _pendingFragments;
-    quint64 _dropped = 0;
-    quint64 _retransmits = 0;
-    quint64 _acks = 0;
+    // Statistics are written on the IO thread and read from any thread:
+    // atomics keep the getters lock-free and race-free.
+    std::atomic<quint64> _dropped{0};
+    std::atomic<quint64> _retransmits{0};
+    std::atomic<quint64> _acks{0};
+    std::atomic<int> _pendingReliable{0}; //!< size of _reliableCache
 };
 
 } // namespace QH

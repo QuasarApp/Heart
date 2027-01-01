@@ -15,9 +15,12 @@
 /**
  * @brief The StreamPacketTest class pins the §3.4.1 framing (issue #272,
  *        M2): header layout / maxPayload == 1182, CRC round-trip and
- *        corruption drop, 300 KB split/reassemble byte-equality,
- *        StreamPacketParser cmd resolution, and StreamUdpSocket loopback
- *        (session open, per-channel delivery, Meta ack, fragmentation).
+ *        corruption drop, 300 KB split/reassemble byte-equality (plus the
+ *        split() fragment-count bound), StreamPacketParser cmd resolution,
+ *        StreamUdpSocket loopback (session open, per-channel delivery,
+ *        Meta ack, fragmentation, wire-session validation, send-result
+ *        propagation) and the relay-mode framing (version 2 + relay
+ *        session on sends, broadcasts and acks).
  */
 class StreamPacketTest : public Test {
 public:
