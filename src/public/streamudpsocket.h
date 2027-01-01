@@ -226,6 +226,7 @@ private:
     void cacheReliable(const ReliableKey &key, const ReliableEntry &entry);
     void uncacheReliable(const ReliableKey &key);
     bool sendDatagrams(const StreamPacket &packet, const HostAddress &destination);
+    bool wireSessionAllowed(const StreamPacket &pkt, const HostAddress &from) const;
     void dispatchReceived(const StreamPacket &pkt, const HostAddress &from);
     void bufferFragment(const StreamPacket &pkt, const HostAddress &from);
     void sendAck(const HostAddress &to, quint32 ackedSeq, quint32 session);

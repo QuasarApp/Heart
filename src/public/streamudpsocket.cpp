@@ -181,7 +181,7 @@ void StreamUdpSocket::setRelay(bool relayMode, quint32 relaySessionId) {
 // already on the owner thread (or there is no thread at all), so this
 // never deadlocks; a failed dispatch leaves the default value.
 bool StreamUdpSocket::relayMode() const {
-    bool result = _relayMode;
+    bool result = false;
     asyncLauncher([this, &result]() {
         result = _relayMode;
         return true;
@@ -190,7 +190,7 @@ bool StreamUdpSocket::relayMode() const {
 }
 
 quint32 StreamUdpSocket::relaySessionId() const {
-    quint32 result = _relaySessionId;
+    quint32 result = 0;
     asyncLauncher([this, &result]() {
         result = _relaySessionId;
         return true;
@@ -509,14 +509,8 @@ void StreamUdpSocket::onReadyRead() {
             continue;
         }
         const HostAddress from(sender, senderPort);
-        if (packet.payloadCommand == StreamPacket::AckCmd
-                && packet.channel == static_cast<quint8>(StreamChannel::Meta)
-                && packet.payload.size() == 4) {
-            const quint32 ackedSeq = getU32be(packet.payload, 0);
-            uncacheReliable(ReliableKey{from, ackedSeq, packet.session});
-            ++_acks;
-            continue;
-        }
+        // Every datagram, including ACKs and fragments, passes through the
+        // same session validation in dispatchReceived().
         dispatchReceived(packet, from);
     }
 }
@@ -603,37 +597,54 @@ void StreamUdpSocket::bufferFragment(const StreamPacket &pkt, const HostAddress 
     dispatchReceived(whole, sender);
 }
 
+bool StreamUdpSocket::wireSessionAllowed(const StreamPacket &pkt, const HostAddress &from) const {
+    if (!_serverMode) {
+        return true;
+    }
+    const auto known = _endpointToSession.constFind(endpointKey(from));
+    if (known != _endpointToSession.constEnd()) {
+        // A known endpoint may use wire session 0 (unnumbered) or its own
+        // effective session. Every other non-zero wire session is invalid,
+        // even when no other endpoint owns it.
+        return pkt.session == 0
+                || pkt.session == static_cast<quint32>(known.value());
+    }
+    // An unknown endpoint may allocate a free non-zero session. A session
+    // already owned by another endpoint must never be accepted or acked.
+    return pkt.session == 0
+            || !_sessionToEndpoint.contains(static_cast<int>(pkt.session));
+}
+
 void StreamUdpSocket::dispatchReceived(const StreamPacket &pkt, const HostAddress &from) {
+    // Validate before ACK handling and fragment buffering: both previously
+    // bypassed the known-endpoint check in dispatchReceived().
+    if (!wireSessionAllowed(pkt, from)) {
+        ++_dropped;
+        return;
+    }
     if (pkt.isFragment()) {
         bufferFragment(pkt, from);
         return;
     }
     const StreamChannel ch = static_cast<StreamChannel>(pkt.channel);
-    // Resolve the effective session BEFORE the sequence check and the
-    // ack (the sequence check itself is keyed by sender endpoint and
-    // wire session - see _lastReceivedSeq). On the server the effective
-    // id is the one opened for this endpoint (allocating it on first
-    // contact); a wire id owned by a different endpoint is dropped
-    // before any ack is sent.
+    if (pkt.payloadCommand == StreamPacket::AckCmd
+            && ch == StreamChannel::Meta && pkt.payload.size() == 4) {
+        const quint32 ackedSeq = getU32be(pkt.payload, 0);
+        uncacheReliable(ReliableKey{from, ackedSeq, pkt.session});
+        ++_acks;
+        return;
+    }
+    // Resolve the effective session BEFORE the sequence check and the ack
+    // (the sequence check itself is keyed by sender endpoint and wire
+    // session - see _lastReceivedSeq). On the server the effective id is
+    // the one opened for this endpoint (allocating it on first contact).
     int effectiveSession = static_cast<int>(pkt.session);
     if (_serverMode) {
         const auto known = _endpointToSession.constFind(endpointKey(from));
         if (known != _endpointToSession.constEnd()) {
             effectiveSession = known.value();
-            // A known endpoint may use wire session 0 (unnumbered) or its
-            // own effective session; every other non-zero wire session is
-            // dropped - even when no other endpoint owns it, an unrelated
-            // session must not be delivered under this endpoint's id.
-            if (pkt.session != 0 && pkt.session != static_cast<quint32>(effectiveSession)) {
-                ++_dropped;
-                return;
-            }
         } else {
             int sessionId = static_cast<int>(pkt.session);
-            if (sessionId != 0 && _sessionToEndpoint.contains(sessionId)) {
-                ++_dropped;
-                return;
-            }
             if (sessionId == 0) {
                 sessionId = _nextSessionId++;
                 while (_sessionToEndpoint.contains(sessionId)) {

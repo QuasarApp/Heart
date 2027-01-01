@@ -324,6 +324,16 @@ void socketTest() {
     QVERIFY(waitUntil([&] { return server.droppedCount() > droppedBefore; }));
     QVERIFY(serverGot != QByteArray("wrong-session"));
 
+    // ACKs must pass through the same wire-session gate. Previously the
+    // onReadyRead() fast path handled them before dispatchReceived(), so a
+    // known endpoint could use an unrelated session and increment ackCount().
+    const quint64 droppedBeforeAck = server.droppedCount();
+    const quint64 acksBefore = server.ackCount();
+    client.sendTo(77, QH::StreamChannel::Meta, QH::StreamPacket::AckCmd,
+                  QByteArray(4, '\0'));
+    QVERIFY(waitUntil([&] { return server.droppedCount() > droppedBeforeAck; }));
+    QCOMPARE(server.ackCount(), acksBefore);
+
     QByteArray clientGot;
     QObject::connect(&client, &QH::StreamUdpSocket::packetReceived,
                      [&](int, QH::StreamChannel, const QH::StreamPacket &pkt) {
@@ -535,6 +545,10 @@ void threadTest() {
         QH::StreamUdpSocket client(&clientThread);
         QVERIFY(server.bind(QH::HostAddress(TEST_LOCAL_HOST, TEST_PORT + 22)));
         QVERIFY(client.connectTo(QH::HostAddress(TEST_LOCAL_HOST, TEST_PORT + 22)));
+        server.setRelay(true, 500);
+        QCOMPARE(server.relayMode(), true);
+        QCOMPARE(server.relaySessionId(), quint32(500));
+        QVERIFY(server.localAddress().isValid());
 
         QByteArray serverGot;
         QObject::connect(&server, &QH::StreamUdpSocket::packetReceived,
