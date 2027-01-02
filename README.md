@@ -153,4 +153,42 @@ public:
     }
 };
 ```
+## UDP stream transport (issue #272, M2)
+
+The UDP path uses the same Heart interfaces as the TCP path, not
+parallel ones:
+
+- `QH::StreamPacket` (`PKG::AbstractData`, hence `StreamBase`) - the §3.4.1 datagram framing:
+  magic `0x4543`, version, channel (`QH::StreamChannel`), session,
+  per-(session, channel) sequence, `payloadCommand` (the wire `cmd`, a
+  `QH_PACKAGE` hash16), crc16, payload and a 2-byte fragment tail. `maxPayload() == 1182`
+  (1200 - 16 header - 2 frag); `split()` / `reassemble()` cut and
+  rebuild fragmented payloads; `split()` rejects a payload needing more
+  fragments than the 16-bit frag field can number (`maxSplitPayload()`).
+  `QH_PACKAGE("StreamPacket")` supplies the
+  AbstractData command interface.
+- `QH::StreamPacketParser` (`iParser`) - the UDP package parser, constructed
+  with its owning `AbstractNode` just like a TCP parser. It reuses
+  `registerPackageType<T>()` / `genPackage()` / `checkCommand()` and the
+  node's `prepareData()` / `parsePackage()` pipeline; register it with
+  `addApiParser()` and handle the node's `dataReceived()` signal.
+- `QH::StreamUdpSocket` (`DataSender`) - one `QUdpSocket` on a caller
+  provided IO thread, dispatched through `DataSender`/`Async::asyncLauncher()`.
+  Datagram writes go through `DataSender::sendDatagram()` and report the
+  actual `writeDatagram()` result. Only the Meta channel is reliable
+  (ack + retransmits); Snapshot, Input and Chat are fire-and-forget,
+  in-order, latest-wins. `sendData()` / `sendPackage()` return 0 on failure;
+  received datagrams arrive as `packetReceived()`.
+- `QH::StreamNode`, `QH::StreamClient` and `QH::StreamServer` (`AbstractNode`)
+  - the node-level UDP adapter. `StreamServer::run()` binds a UDP endpoint,
+    `StreamClient::addNode()` / `connectTo()` connect a client, and both use
+    the normal `sendData()` / `stop()` node lifecycle. Received packages are
+    prepared and dispatched through the registered Heart parsers; the node
+    emits `dataReceived()` with the effective UDP session id.
+  The state-reading socket getters are thread-safe (atomic counters; the
+  relay and local-address state is read on the IO thread). Fragment
+  reassembly is bounded per group (bytes / fragment count) with
+  inactivity eviction. Relay mode (`setRelay()`) applies version 2 and
+  the relay session consistently to sends, broadcasts and acks.
+
 For more information, see our QuasarApp Heart [documentation](https://quasarapp.github.io/Heart/) and the [API reference](https://quasarapp.github.io/Heart/api/).

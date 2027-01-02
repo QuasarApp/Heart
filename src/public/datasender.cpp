@@ -9,7 +9,9 @@
 #include "datasender.h"
 #include <QAbstractSocket>
 #include <QThread>
+#include <QUdpSocket>
 #include <qdebug.h>
+#include "hostaddress.h"
 
 namespace QH {
 
@@ -20,6 +22,29 @@ DataSender::DataSender(QThread *thread):
 
 bool DataSender::sendData(const QByteArray &array, void *target, bool await) const {
     return asyncLauncher(std::bind(&DataSender::sendPackagePrivate, this, array, target), await);
+}
+
+bool DataSender::sendDatagram(const QByteArray &array, QUdpSocket *socket,
+                              const HostAddress &target, bool await) const {
+    return asyncLauncher(std::bind(&DataSender::sendDatagramPrivate, this, array, socket, target),
+                         await);
+}
+
+bool DataSender::sendDatagramPrivate(QByteArray array, QUdpSocket *socket,
+                                     const HostAddress &target) const {
+    if (!socket || !socket->isValid()
+            || socket->state() != QAbstractSocket::BoundState) {
+        qCritical() << "Send UDP datagram error. Socket is not bound";
+        return false;
+    }
+
+    const qint64 written = socket->writeDatagram(array, target, target.port());
+    if (written != array.size()) {
+        qCritical() << "Send UDP datagram error. data not written:"
+                    << socket->errorString();
+        return false;
+    }
+    return true;
 }
 
 bool QH::DataSender::sendPackagePrivate(QByteArray array, void *target) const {

@@ -33,6 +33,18 @@ database initialization and data access. It is a submodule of
 - The QuasarApp CMake layer (`QuasarAppLib/CMake/QuasarApp.cmake`)
   provides the `test` / `testHeartTest` / `deploy` / `doc` targets.
 
+### Source layout: header and implementation stay together
+
+- A header and its `.cpp` implementation must be located in **one folder
+  together** — never split a pair across `src/public/` and `src/private/`
+  (or any other two directories). Public API types live in `src/public/`
+  with their `.cpp` beside the header; internal-only types live in
+  `src/private/` with their `.cpp` beside the header. The same rule
+  applies to test units (`HeartTests/units/`: `.h` + `.cpp` together).
+- The `src/CMakeLists.txt` globs (`public/*.cpp` + `public/*.h`,
+  `private/*.cpp` + `private/*.h`) pick up a co-located pair with no
+  CMake change; a split pair is a review blocker.
+
 ## Developing process
 
 ### Toolchain

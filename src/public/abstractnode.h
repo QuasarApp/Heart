@@ -592,6 +592,15 @@ protected:
     QSharedPointer<PKG::AbstractData> prepareData(const Package& pkg, AbstractNodeInfo *sender) const;
 
     /**
+     * @brief parsePackage dispatches a prepared package through the node's
+     *        registered API parsers. Transport adapters use this same hook
+     *        after preparing a datagram package.
+     */
+    ParserResult parsePackage(const QSharedPointer<PKG::AbstractData> &pkg,
+                              const Header &pkgHeader,
+                              AbstractNodeInfo *sender);
+
+    /**
      * @brief connectionsList This method return list of all node connections
      * @return list of node connections.
      * @warning do not use this method for validation is connected.
@@ -727,11 +736,6 @@ private:
      * @return added parser.
      */
     const QSharedPointer<iParser> & addApiParserImpl(const QSharedPointer<QH::iParser>& parserObject);
-
-    // iParser interface
-    ParserResult parsePackage(const QSharedPointer<PKG::AbstractData> &pkg,
-                              const Header &pkgHeader,
-                              AbstractNodeInfo *sender);
 
     /**
      * @brief genPackage This method generate a package from the command and version
