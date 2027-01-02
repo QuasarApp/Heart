@@ -8,9 +8,13 @@
 #include "streampackettest.h"
 
 #include <abstractdata.h>
+#include <abstractnode.h>
+#include <datasender.h>
 #include <streampacket.h>
 #include <streampacketparser.h>
 #include <streamudpsocket.h>
+#include <streamclient.h>
+#include <streamserver.h>
 #include <hostaddress.h>
 #include <multiversiondata.h>
 
@@ -211,12 +215,13 @@ void fragmentationTest() {
 }
 
 void parserTest() {
-    // StreamPacketParser is an iParser (registry inherited, not duplicated)
-    // and StreamUdpSocket is an Async - the Heart base classes.
     static_assert(std::is_base_of_v<QH::iParser, QH::StreamPacketParser>);
-    static_assert(std::is_base_of_v<QH::Async, QH::StreamUdpSocket>);
+    static_assert(std::is_base_of_v<QH::DataSender, QH::StreamUdpSocket>);
+    static_assert(std::is_base_of_v<QH::AbstractNode, QH::StreamClient>);
+    static_assert(std::is_base_of_v<QH::AbstractNode, QH::StreamServer>);
 
-    QH::StreamPacketParser parser;
+    auto *node = new QH::StreamServer();
+    QH::StreamPacketParser &parser = *node->streamParser();
     QCOMPARE(parser.parserId(), QStringLiteral("StreamPacketParser"));
     QCOMPARE(parser.version(), QH::StreamPacket::Version);
     parser.registerPackageType<TestPackage>();
@@ -284,15 +289,20 @@ void parserTest() {
                                  wrongHeader, nullptr),
              QH::ParserResult::Error);
     QCOMPARE(parser.parsePackage(nullptr, directPackage.hdr, nullptr), QH::ParserResult::Error);
+    node->softDelete();
 }
 
 void socketTest() {
     constexpr int serverPort = TEST_PORT + 20;
     constexpr int clientPort = TEST_PORT + 21;
-    QH::StreamUdpSocket server;
-    QH::StreamUdpSocket client;
-    QVERIFY(server.bind(QH::HostAddress(TEST_LOCAL_HOST, serverPort)));
-    QVERIFY(client.connectTo(QH::HostAddress(TEST_LOCAL_HOST, serverPort)));
+    auto *serverNode = new QH::StreamServer();
+    auto *clientNode = new QH::StreamClient();
+    QH::StreamUdpSocket &server = *serverNode->udpSocket();
+    QH::StreamUdpSocket &client = *clientNode->udpSocket();
+    QVERIFY(serverNode->run(TEST_LOCAL_HOST, serverPort));
+    QVERIFY(clientNode->addNode(QH::HostAddress(TEST_LOCAL_HOST, serverPort)));
+    serverNode->streamParser()->registerPackageType<TestPackage>();
+    clientNode->streamParser()->registerPackageType<TestPackage>();
 
     int serverOpenedSession = -1;
     QByteArray serverGot;
@@ -359,7 +369,7 @@ void socketTest() {
 
     // sendData() carries an AbstractData through toPackage(): the server
     // parses it back with StreamPacketParser on the received cmd/payload.
-    QH::StreamPacketParser parser;
+    QH::StreamPacketParser &parser = *serverNode->streamParser();
     parser.registerPackageType<TestPackage>();
     QString serverText;
     QObject::connect(&server, &QH::StreamUdpSocket::packetReceived,
@@ -399,8 +409,9 @@ void socketTest() {
 
     // A second client opening with wire session 0 gets a server-allocated
     // session, and packetReceived() reports that allocated id (not 0).
-    QH::StreamUdpSocket client2;
-    QVERIFY(client2.connectTo(QH::HostAddress(TEST_LOCAL_HOST, serverPort)));
+    auto *client2Node = new QH::StreamClient();
+    QH::StreamUdpSocket &client2 = *client2Node->udpSocket();
+    QVERIFY(client2Node->addNode(QH::HostAddress(TEST_LOCAL_HOST, serverPort)));
     int openedSession = -1;
     int receivedSession = -1;
     bool closedSession = false;
@@ -426,6 +437,34 @@ void socketTest() {
     QVERIFY(waitUntil([&] { return closedSession; }));
     client2.close();
 
+    // The same exchange through the AbstractNode API: both endpoints are
+    // real nodes with registered parsers, not standalone socket helpers.
+    QString nodeServerText;
+    QObject::connect(serverNode, &QH::StreamNode::dataReceived,
+                     [&](const QSharedPointer<QH::PKG::AbstractData> &data,
+                         const QH::Header &, int) {
+        if (data->cmd() == TestPackage::command()) {
+            nodeServerText = static_cast<TestPackage *>(data.data())->text;
+        }
+    });
+    TestPackage nodeSent;
+    nodeSent.text = QStringLiteral("node-client-to-server");
+    QVERIFY(clientNode->sendData(&nodeSent, QH::HostAddress(TEST_LOCAL_HOST, serverPort)) != 0u);
+    QVERIFY(waitUntil([&] { return nodeServerText == nodeSent.text; }));
+
+    QString nodeClientText;
+    QObject::connect(clientNode, &QH::StreamNode::dataReceived,
+                     [&](const QSharedPointer<QH::PKG::AbstractData> &data,
+                         const QH::Header &, int) {
+        if (data->cmd() == TestPackage::command()) {
+            nodeClientText = static_cast<TestPackage *>(data.data())->text;
+        }
+    });
+    TestPackage nodeResponse;
+    nodeResponse.text = QStringLiteral("node-server-to-client");
+    QVERIFY(serverNode->sendData(&nodeResponse, 1, QH::StreamChannel::Meta) != 0u);
+    QVERIFY(waitUntil([&] { return nodeClientText == nodeResponse.text; }));
+
     server.close(1);
     client.close();
     server.close();
@@ -445,6 +484,9 @@ void socketTest() {
     QVERIFY(tempServer.bind(QH::HostAddress(TEST_LOCAL_HOST, TEST_PORT + 23)));
     tempServer.close();
     QCOMPARE(tempServer.sendData(&failPkg, 1, QH::StreamChannel::Chat), 0u);
+    client2Node->softDelete();
+    clientNode->softDelete();
+    serverNode->softDelete();
 }
 
 void relayFramingTest() {
@@ -452,10 +494,12 @@ void relayFramingTest() {
     // broadcast, ack - uses the relay version and the relay session,
     // and the sequence/cache state is keyed consistently by it.
     constexpr int port = TEST_PORT + 24;
-    QH::StreamUdpSocket server;
-    QH::StreamUdpSocket client;
-    QVERIFY(server.bind(QH::HostAddress(TEST_LOCAL_HOST, port)));
-    QVERIFY(client.connectTo(QH::HostAddress(TEST_LOCAL_HOST, port)));
+    auto *serverNode = new QH::StreamServer();
+    auto *clientNode = new QH::StreamClient();
+    QH::StreamUdpSocket &server = *serverNode->udpSocket();
+    QH::StreamUdpSocket &client = *clientNode->udpSocket();
+    QVERIFY(serverNode->run(TEST_LOCAL_HOST, port));
+    QVERIFY(clientNode->addNode(QH::HostAddress(TEST_LOCAL_HOST, port)));
 
     server.setRelay(true, 500);
     client.setRelay(true, 500);
@@ -497,19 +541,22 @@ void relayFramingTest() {
     QVERIFY(waitUntil([&] { return server.pendingReliableCount() == 0; }));
     QVERIFY(server.ackCount() >= 1);
 
-    client.close();
-    server.close();
+    clientNode->softDelete();
+    serverNode->softDelete();
 }
 
 void fragmentSenderIsolationTest() {
     // Two senders using the same (wire session 0, channel, seq 0) for
     // fragmented messages must not share a reassembly group.
-    QH::StreamUdpSocket server;
-    QH::StreamUdpSocket clientA;
-    QH::StreamUdpSocket clientB;
-    QVERIFY(server.bind(QH::HostAddress(TEST_LOCAL_HOST, TEST_PORT + 30)));
-    QVERIFY(clientA.connectTo(QH::HostAddress(TEST_LOCAL_HOST, TEST_PORT + 30)));
-    QVERIFY(clientB.connectTo(QH::HostAddress(TEST_LOCAL_HOST, TEST_PORT + 30)));
+    auto *serverNode = new QH::StreamServer();
+    auto *clientANode = new QH::StreamClient();
+    auto *clientBNode = new QH::StreamClient();
+    QH::StreamUdpSocket &server = *serverNode->udpSocket();
+    QH::StreamUdpSocket &clientA = *clientANode->udpSocket();
+    QH::StreamUdpSocket &clientB = *clientBNode->udpSocket();
+    QVERIFY(serverNode->run(TEST_LOCAL_HOST, TEST_PORT + 30));
+    QVERIFY(clientANode->addNode(QH::HostAddress(TEST_LOCAL_HOST, TEST_PORT + 30)));
+    QVERIFY(clientBNode->addNode(QH::HostAddress(TEST_LOCAL_HOST, TEST_PORT + 30)));
 
     QMap<int, QByteArray> received;
     QObject::connect(&server, &QH::StreamUdpSocket::packetReceived,
@@ -525,15 +572,15 @@ void fragmentSenderIsolationTest() {
     QVERIFY(received.values().contains(payloadA));
     QVERIFY(received.values().contains(payloadB));
 
-    clientA.close();
-    clientB.close();
-    server.close();
+    clientANode->softDelete();
+    clientBNode->softDelete();
+    serverNode->softDelete();
 }
 
 } // namespace
 
 void threadTest() {
-    // The Async dispatch: sockets live on their own IO threads, the
+    // The DataSender dispatch: sockets live on their own IO threads, the
     // calls below come from the main thread and must be forwarded.
     QThread serverThread;
     QThread clientThread;
@@ -541,10 +588,12 @@ void threadTest() {
     clientThread.start();
 
     {
-        QH::StreamUdpSocket server(&serverThread);
-        QH::StreamUdpSocket client(&clientThread);
-        QVERIFY(server.bind(QH::HostAddress(TEST_LOCAL_HOST, TEST_PORT + 22)));
-        QVERIFY(client.connectTo(QH::HostAddress(TEST_LOCAL_HOST, TEST_PORT + 22)));
+        auto *serverNode = new QH::StreamServer(&serverThread);
+        auto *clientNode = new QH::StreamClient(&clientThread);
+        QH::StreamUdpSocket &server = *serverNode->udpSocket();
+        QH::StreamUdpSocket &client = *clientNode->udpSocket();
+        QVERIFY(serverNode->run(TEST_LOCAL_HOST, TEST_PORT + 22));
+        QVERIFY(clientNode->addNode(QH::HostAddress(TEST_LOCAL_HOST, TEST_PORT + 22)));
         server.setRelay(true, 500);
         QCOMPARE(server.relayMode(), true);
         QCOMPARE(server.relaySessionId(), quint32(500));
@@ -558,10 +607,10 @@ void threadTest() {
         client.sendTo(1, QH::StreamChannel::Input, quint16(77), QByteArray("threaded"));
         QVERIFY(waitUntil([&] { return serverGot == QByteArray("threaded"); }));
 
-        server.close();
-        client.close();
-        // Sockets are destroyed (closing on their IO threads) before
-        // the threads stop, as with any Async-based Heart object.
+        serverNode->softDelete();
+        clientNode->softDelete();
+        // Nodes and their DataSender sockets are destroyed on their IO
+        // threads before the threads stop.
     }
     serverThread.quit();
     clientThread.quit();

@@ -167,21 +167,26 @@ parallel ones:
   fragments than the 16-bit frag field can number (`maxSplitPayload()`).
   `QH_PACKAGE("StreamPacket")` supplies the
   AbstractData command interface.
-- `QH::StreamPacketParser` (`iParser`) - the node-less UDP parser:
-  `registerPackageType<T>()` / `genPackage()` / `checkCommand()` are
-  inherited from `iParser`; `parse()` rebuilds the Heart `Package`
-  from a datagram, fills an `AbstractData` via `fromPackage()` and
-  dispatches it through `parsePackage()`, which emits
-  `dataReceived()`. Register it exactly like a TCP parser.
-- `QH::StreamUdpSocket` (`Async`) - one `QUdpSocket` on a caller
-  provided IO thread, dispatched through `Async::asyncLauncher()`.
-  Only the Meta channel is reliable (ack + retransmits); Snapshot,
-  Input and Chat are fire-and-forget, in-order, latest-wins.
-  `sendData()` sends an `AbstractData` through `toPackage()` and returns
-  0 when the send actually failed; received datagrams arrive as
-  `packetReceived()` and are parsed with `StreamPacketParser`.
-  The state-reading getters are thread-safe (atomic counters; the relay
-  and local-address state is read on the IO thread). Fragment
+- `QH::StreamPacketParser` (`iParser`) - the UDP package parser, constructed
+  with its owning `AbstractNode` just like a TCP parser. It reuses
+  `registerPackageType<T>()` / `genPackage()` / `checkCommand()` and the
+  node's `prepareData()` / `parsePackage()` pipeline; register it with
+  `addApiParser()` and handle the node's `dataReceived()` signal.
+- `QH::StreamUdpSocket` (`DataSender`) - one `QUdpSocket` on a caller
+  provided IO thread, dispatched through `DataSender`/`Async::asyncLauncher()`.
+  Datagram writes go through `DataSender::sendDatagram()` and report the
+  actual `writeDatagram()` result. Only the Meta channel is reliable
+  (ack + retransmits); Snapshot, Input and Chat are fire-and-forget,
+  in-order, latest-wins. `sendData()` / `sendPackage()` return 0 on failure;
+  received datagrams arrive as `packetReceived()`.
+- `QH::StreamNode`, `QH::StreamClient` and `QH::StreamServer` (`AbstractNode`)
+  - the node-level UDP adapter. `StreamServer::run()` binds a UDP endpoint,
+    `StreamClient::addNode()` / `connectTo()` connect a client, and both use
+    the normal `sendData()` / `stop()` node lifecycle. Received packages are
+    prepared and dispatched through the registered Heart parsers; the node
+    emits `dataReceived()` with the effective UDP session id.
+  The state-reading socket getters are thread-safe (atomic counters; the
+  relay and local-address state is read on the IO thread). Fragment
   reassembly is bounded per group (bytes / fragment count) with
   inactivity eviction. Relay mode (`setRelay()`) applies version 2 and
   the relay session consistently to sends, broadcasts and acks.

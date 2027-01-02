@@ -65,14 +65,45 @@ uint qHash(const StreamUdpSocket::FragmentKey &key) {
             ^ (::qHash(key.channel) * 2654435761u) ^ (::qHash(key.seq) * 40503u);
 }
 
+bool StreamUdpSocket::ReliableKey::operator==(const ReliableKey &other) const {
+    return destination == other.destination && seq == other.seq
+            && session == other.session;
+}
+
+bool StreamUdpSocket::FragmentKey::operator==(const FragmentKey &other) const {
+    return sender == other.sender && session == other.session
+            && channel == other.channel && seq == other.seq;
+}
+
+QString StreamUdpSocket::endpointKey(const HostAddress &address) {
+    return address.toString();
+}
+
+quint64 StreamUdpSocket::droppedCount() const {
+    return _dropped.load();
+}
+
+quint64 StreamUdpSocket::retransmitCount() const {
+    return _retransmits.load();
+}
+
+quint64 StreamUdpSocket::ackCount() const {
+    return _acks.load();
+}
+
+int StreamUdpSocket::pendingReliableCount() const {
+    return _pendingReliable.load();
+}
+
 quint64 StreamUdpSocket::sessionChannelKey(quint32 session, StreamChannel ch) {
     // channel is a StreamChannel (<= 3), so packing it in the low byte
     // is exact: the key is a bijection over (session, channel).
     return (static_cast<quint64>(session) << 8) | static_cast<quint64>(ch);
 }
 
-StreamUdpSocket::StreamUdpSocket(QThread *thread) : Async(thread) {
+StreamUdpSocket::StreamUdpSocket(QThread *thread) : DataSender(thread) {
     qRegisterMetaType<StreamPacket>();
+    qRegisterMetaType<StreamChannel>();
     qRegisterMetaType<StreamCloseReason>();
     qRegisterMetaType<HostAddress>();
 }
@@ -131,13 +162,7 @@ unsigned int StreamUdpSocket::sendData(const PKG::AbstractData *data, int sessio
     if (!toStreamPackage(data, package)) {
         return 0;
     }
-    const unsigned int hash = package.hdr.hash;
-    // The job result is the real send result: a closed socket, an
-    // unknown session or a failed writeDatagram() reports 0, not the
-    // hash of a package that never went out.
-    return asyncLauncher([this, sessionId, ch, package]() {
-        return sendToImpl(sessionId, ch, package.hdr.command, package.data);
-    }, true) ? hash : 0u;
+    return sendPackage(package, sessionId, ch);
 }
 
 unsigned int StreamUdpSocket::sendData(const PKG::AbstractData *data, StreamChannel ch) {
@@ -148,10 +173,23 @@ unsigned int StreamUdpSocket::sendData(const PKG::AbstractData *data, StreamChan
     if (!toStreamPackage(data, package)) {
         return 0;
     }
-    const unsigned int hash = package.hdr.hash;
+    return sendPackage(package, ch);
+}
+
+unsigned int StreamUdpSocket::sendPackage(const Package &package, int sessionId,
+                                         StreamChannel ch) {
+    // The job result is the real send result: a closed socket, an
+    // unknown session or a failed writeDatagram() reports 0, not the
+    // hash of a package that never went out.
+    return asyncLauncher([this, sessionId, ch, package]() {
+        return sendToImpl(sessionId, ch, package.hdr.command, package.data);
+    }, true) ? package.hdr.hash : 0u;
+}
+
+unsigned int StreamUdpSocket::sendPackage(const Package &package, StreamChannel ch) {
     return asyncLauncher([this, ch, package]() {
         return sendBroadcastImpl(ch, package.hdr.command, package.data);
-    }, true) ? hash : 0u;
+    }, true) ? package.hdr.hash : 0u;
 }
 
 void StreamUdpSocket::close(int sessionId) {
@@ -243,6 +281,11 @@ bool StreamUdpSocket::bindImpl(const HostAddress &endpoint) {
 
 bool StreamUdpSocket::connectToImpl(const HostAddress &endpoint) {
     ensureSocket();
+    if (_socket->state() != QAbstractSocket::BoundState
+            && !_socket->bind(QHostAddress::Any, 0)) {
+        ++_dropped;
+        return false;
+    }
     _peer = endpoint;
     _hasPeer = true;
     _serverMode = false;
@@ -374,7 +417,7 @@ bool StreamUdpSocket::sendDatagrams(const StreamPacket &packet, const HostAddres
     for (const StreamPacket &fragment : fragments) {
         const QByteArray datagram = fragment.toBytes(); // StreamBase::toBytes()
         if (datagram.isEmpty()
-                || _socket->writeDatagram(datagram, destination, destination.port()) < 0) {
+                || !DataSender::sendDatagram(datagram, _socket, destination, true)) {
             ++_dropped;
             return false;
         }

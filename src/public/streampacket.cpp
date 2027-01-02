@@ -57,6 +57,60 @@ constexpr quint8 StreamPacket::RelayVersion;
 constexpr quint8 StreamPacket::MaxVersion;
 constexpr quint16 StreamPacket::AckCmd;
 
+StreamPacket::StreamPacket() = default;
+
+unsigned int StreamPacket::headerSize() {
+    return 16;
+}
+
+unsigned int StreamPacket::fragFieldSize() {
+    return 2;
+}
+
+unsigned int StreamPacket::fixedSize() {
+    return headerSize() + fragFieldSize();
+}
+
+unsigned int StreamPacket::maxPayload() {
+    return 1200 - fixedSize();
+}
+
+quint16 StreamPacket::maxFragmentIndex() {
+    return 32766;
+}
+
+unsigned int StreamPacket::maxFragmentCount() {
+    return 32767;
+}
+
+unsigned int StreamPacket::maxSplitPayload() {
+    return maxFragmentCount() * maxPayload();
+}
+
+bool StreamPacket::isFragment() const {
+    return _isFragment;
+}
+
+quint16 StreamPacket::fragmentIndex() const {
+    return _fragmentIndex;
+}
+
+bool StreamPacket::isLastFragment() const {
+    return _isFragment && _isLastFragment;
+}
+
+void StreamPacket::setFragment(quint16 index, bool isLast) {
+    _fragmentIndex = index;
+    _isFragment = true;
+    _isLastFragment = isLast;
+}
+
+void StreamPacket::clearFragment() {
+    _fragmentIndex = 0;
+    _isFragment = false;
+    _isLastFragment = false;
+}
+
 bool StreamPacket::isValid() const {
     return magic == Magic && version >= 1 && version <= MaxVersion
             && channel <= static_cast<quint8>(StreamChannel::Chat);

@@ -17,6 +17,8 @@
 
 namespace QH {
 
+class AbstractNode;
+
 /**
  * @brief The StreamPacketParser class maps a StreamPacket's `cmd` onto an
  *        `QH::PKG::AbstractData` class (issue #272, milestone M2).
@@ -26,12 +28,9 @@ namespace QH {
  * `registerPackageType<T>()` / `genPackage()` / `checkCommand()` /
  * `registeredTypes()` / `multiVersionPackages()` from `iParser`
  * instead of duplicating them, and implements the `iParser` interface
- * (`parsePackage()`, `version()`, `parserId()`). The UDP path has no
- * `AbstractNode` and no TCP `AbstractNodeInfo` sender, so the parser
- * is constructed node-less (`iParser(nullptr)`); its `sendData()`
- * overrides return 0 rather than dereferencing a TCP node, and
- * `parsePackage()` validates the already-prepared data and emits
- * `dataReceived()` (the `AbstractNodeInfo *` sender is unused).
+ * (`parsePackage()`, `version()`, `parserId()`). Like TCP parsers, it is
+ * constructed with its owning `AbstractNode`; `AbstractNode::addApiParser()`
+ * can therefore register it through the normal node parser pipeline.
  *
  * `parse()` rebuilds the Heart `Package` (header command + size +
  * `calcHash()`) from the datagram, creates the data through the
@@ -44,12 +43,12 @@ namespace QH {
 class HEARTSHARED_EXPORT StreamPacketParser : public iParser {
     Q_OBJECT
 public:
-    /// @brief StreamPacketParser creates a node-less UDP parser.
-    explicit StreamPacketParser(QObject *parent = nullptr);
+    /// @brief StreamPacketParser creates a parser owned by @a parentNode.
+    explicit StreamPacketParser(AbstractNode *parentNode);
 
     // iParser interface: validates prepared data (command matches the
-    // header, data isValid()) and emits dataReceived(); the sender is
-    // nullptr on the UDP path.
+    // header, data isValid()) and emits dataReceived(). StreamNode passes
+    // its UDP AbstractNodeInfo sender; direct parse() calls may use nullptr.
     ParserResult parsePackage(const QSharedPointer<PKG::AbstractData> &pkg,
                               const Header &pkgHeader,
                               AbstractNodeInfo *sender) override;
@@ -68,20 +67,12 @@ public:
     bool parse(const StreamPacket &pkt, QSharedPointer<PKG::AbstractData> &out);
 
     /// @brief unknownCommandCount number of dropped unknown-cmd packets.
-    quint64 unknownCommandCount() const { return _unknownCommandCount; }
+    quint64 unknownCommandCount() const;
 
 signals:
     /// @brief dataReceived emitted by parsePackage() for a valid package.
     void dataReceived(const QSharedPointer<PKG::AbstractData> &pkg,
                       const Header &pkgHeader);
-
-protected:
-    // No TCP node on the UDP path: sending through the base class
-    // would dereference a null AbstractNode.
-    unsigned int sendData(const PKG::AbstractData *resp, const HostAddress &address,
-                          const Header *req = nullptr) const override;
-    unsigned int sendData(const PKG::AbstractData *resp, const AbstractNodeInfo *node,
-                          const Header *req = nullptr) const override;
 
 private:
     quint64 _unknownCommandCount = 0;

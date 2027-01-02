@@ -97,25 +97,23 @@ public:
     static constexpr quint16 AckCmd = 0xFFFE;
 
     /// Bytes before the payload (magic .. crc).
-    static constexpr unsigned int headerSize() { return 16; }
+    static unsigned int headerSize();
     /// The frag field after the payload.
-    static constexpr unsigned int fragFieldSize() { return 2; }
+    static unsigned int fragFieldSize();
     /// The fixed part of a datagram: header + frag field.
-    static constexpr unsigned int fixedSize() { return headerSize() + fragFieldSize(); }
+    static unsigned int fixedSize();
     /// MTU-safe payload budget: 1200 - 18 = 1182.
-    static constexpr unsigned int maxPayload() { return 1200 - fixedSize(); }
+    static unsigned int maxPayload();
     /// Largest fragment index the 16-bit frag field can encode: the
     /// encoding ((index + 1) << 1) | isLast must fit in a quint16, so
     /// index + 1 <= 32767 and the largest index is 32766.
-    static constexpr quint16 maxFragmentIndex() { return 32766; }
+    static quint16 maxFragmentIndex();
     /// Largest number of fragments split() can encode (indices 0..32766).
-    static constexpr unsigned int maxFragmentCount() { return 32767; }
+    static unsigned int maxFragmentCount();
     /// Largest payload split() accepts: maxFragmentCount() * maxPayload().
     /// A larger payload cannot be numbered with the 16-bit frag field and
     /// split() rejects it (an empty result) instead of wrapping the index.
-    static constexpr unsigned int maxSplitPayload() {
-        return maxFragmentCount() * maxPayload();
-    }
+    static unsigned int maxSplitPayload();
 
     quint16 magic = Magic;
     quint8 version = Version;
@@ -126,7 +124,7 @@ public:
     quint16 crc = 0;
     QByteArray payload;
 
-    StreamPacket() = default;
+    StreamPacket();
 
     /**
      * @brief isValid true when the header fields hold a plausible
@@ -147,31 +145,23 @@ public:
     bool fromBytes(const QByteArray &in);
 
     /// @brief isFragment true when this packet is one of several fragments.
-    bool isFragment() const { return _isFragment; }
+    bool isFragment() const;
 
     /// @brief fragmentIndex 0-based index of this fragment (0 for single).
-    quint16 fragmentIndex() const { return _fragmentIndex; }
+    quint16 fragmentIndex() const;
 
     /// @brief isLastFragment true for the final fragment of a split.
-    bool isLastFragment() const { return _isFragment && _isLastFragment; }
+    bool isLastFragment() const;
 
     /**
      * @brief setFragment marks this packet as fragment @a index of a
      *        split, @a isLast for the final fragment. Used by split()
      *        and by the reassembly buffer in StreamUdpSocket.
      */
-    void setFragment(quint16 index, bool isLast) {
-        _fragmentIndex = index;
-        _isFragment = true;
-        _isLastFragment = isLast;
-    }
+    void setFragment(quint16 index, bool isLast);
 
     /// @brief clearFragment marks this packet as a single (unfragmented) packet.
-    void clearFragment() {
-        _fragmentIndex = 0;
-        _isFragment = false;
-        _isLastFragment = false;
-    }
+    void clearFragment();
 
     /**
      * @brief split cuts `whole` into datagrams of at most `maxPayload()`
@@ -212,5 +202,6 @@ private:
 } // namespace QH
 
 Q_DECLARE_METATYPE(QH::StreamPacket)
+Q_DECLARE_METATYPE(QH::StreamChannel)
 
 #endif // STREAMPACKET_H

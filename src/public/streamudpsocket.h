@@ -8,7 +8,7 @@
 #ifndef STREAMUDPSOCKET_H
 #define STREAMUDPSOCKET_H
 
-#include "async.h"
+#include "datasender.h"
 #include "streampacket.h"
 #include "heart_global.h"
 #include "hostaddress.h"
@@ -24,6 +24,7 @@ class QUdpSocket;
 class QTimer;
 
 namespace QH {
+class Package;
 namespace PKG {
 class AbstractData;
 } // namespace PKG
@@ -47,8 +48,8 @@ enum class StreamCloseReason : quint8 {
  *        retransmits @50 ms, LRU-256 send cache); Snapshot/Input/Chat
  *        are fire-and-forget with in-order, latest-wins delivery.
  *
- * Threading follows the Heart `QH::Async` pattern used by DataSender
- * and AsyncLauncher: the socket lives on the caller-provided IO
+ * Threading and datagram writes follow the Heart `QH::DataSender` pattern:
+ * the socket lives on the caller-provided IO
  * thread and every public state-changing call is dispatched through
  * `Async::asyncLauncher()` (awaiting for the bool-returning
  * bind/connectTo, fire-and-forget for sends), so the world tick never
@@ -72,7 +73,7 @@ enum class StreamCloseReason : quint8 {
  * data and the cmd is its `QH_PACKAGE` hash16; the raw-byte overloads
  * take the already-serialized payload and cmd explicitly.
  */
-class HEARTSHARED_EXPORT StreamUdpSocket : public Async {
+class HEARTSHARED_EXPORT StreamUdpSocket : public DataSender {
     Q_OBJECT
 public:
     /// Retransmits per reliable message (initial send + these).
@@ -119,6 +120,11 @@ public:
     /// @return the package hash, or 0 on failure.
     unsigned int sendData(const PKG::AbstractData *data, StreamChannel ch);
 
+    /// Send an already converted Heart Package without changing its header.
+    unsigned int sendPackage(const Package &package, int sessionId, StreamChannel ch);
+    /// Broadcast an already converted Heart Package to all known sessions.
+    unsigned int sendPackage(const Package &package, StreamChannel ch);
+
     /// Close one session (emits `sessionClosed` with `Local`).
     void close(int sessionId);
     /// Close the socket and all sessions.
@@ -141,10 +147,10 @@ public:
 
     /// Statistics getters: the counters are updated on the IO thread and
     /// read here lock-free (atomics).
-    quint64 droppedCount() const { return _dropped.load(); }
-    quint64 retransmitCount() const { return _retransmits.load(); }
-    quint64 ackCount() const { return _acks.load(); }
-    int pendingReliableCount() const { return _pendingReliable.load(); }
+    quint64 droppedCount() const;
+    quint64 retransmitCount() const;
+    quint64 ackCount() const;
+    int pendingReliableCount() const;
 
 signals:
     /// @brief packetReceived emitted for a complete (reassembled) packet.
@@ -163,10 +169,7 @@ private:
         HostAddress destination;
         quint32 seq = 0;
         quint32 session = 0;
-        bool operator==(const ReliableKey &other) const {
-            return destination == other.destination && seq == other.seq
-                    && session == other.session;
-        }
+        bool operator==(const ReliableKey &other) const;
     };
 
     struct ReliableEntry {
@@ -184,10 +187,7 @@ private:
         quint32 session = 0;
         quint8 channel = 0;
         quint32 seq = 0;
-        bool operator==(const FragmentKey &other) const {
-            return sender == other.sender && session == other.session
-                    && channel == other.channel && seq == other.seq;
-        }
+        bool operator==(const FragmentKey &other) const;
     };
 
     struct FragmentGroup {
@@ -231,7 +231,7 @@ private:
     void bufferFragment(const StreamPacket &pkt, const HostAddress &from);
     void sendAck(const HostAddress &to, quint32 ackedSeq, quint32 session);
     static quint64 sessionChannelKey(quint32 session, StreamChannel ch);
-    static QString endpointKey(const HostAddress &address) { return address.toString(); }
+    static QString endpointKey(const HostAddress &address);
     friend uint qHash(const ReliableKey &key);
     friend uint qHash(const FragmentKey &key);
 

@@ -19,8 +19,9 @@
  *        split() fragment-count bound), StreamPacketParser cmd resolution,
  *        StreamUdpSocket loopback (session open, per-channel delivery,
  *        Meta ack, fragmentation, wire-session validation, send-result
- *        propagation) and the relay-mode framing (version 2 + relay
- *        session on sends, broadcasts and acks).
+ *        propagation), relay-mode framing (version 2 + relay session on
+ *        sends, broadcasts and acks), and AbstractNode client/server round
+ *        trips.
  */
 class StreamPacketTest : public Test {
 public:

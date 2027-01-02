@@ -12,18 +12,15 @@
 
 namespace QH {
 
-StreamPacketParser::StreamPacketParser(QObject *parent) : iParser(nullptr) {
-    if (parent) {
-        setParent(parent);
-    }
+StreamPacketParser::StreamPacketParser(AbstractNode *parentNode) : iParser(parentNode) {
 }
 
 ParserResult StreamPacketParser::parsePackage(const QSharedPointer<PKG::AbstractData> &pkg,
                                            const Header &pkgHeader,
                                            AbstractNodeInfo * /*sender*/) {
-    // The UDP path has no TCP sender; validation is all this parser
-    // does - the application receives the prepared data via
-    // dataReceived() (as AbstractNodeParser does for its packages).
+    // Validate the prepared package and emit it to the node/parser
+    // consumer. StreamNode supplies the UDP sender; direct parse() calls
+    // use nullptr because they have no endpoint context.
     if (!pkg || !pkg->isValid() || pkg->cmd() != pkgHeader.command) {
         return ParserResult::Error;
     }
@@ -39,16 +36,8 @@ QString StreamPacketParser::parserId() const {
     return QStringLiteral("StreamPacketParser");
 }
 
-unsigned int StreamPacketParser::sendData(const PKG::AbstractData * /*resp*/,
-                                         const HostAddress & /*address*/,
-                                         const Header * /*req*/) const {
-    return 0;
-}
-
-unsigned int StreamPacketParser::sendData(const PKG::AbstractData * /*resp*/,
-                                        const AbstractNodeInfo * /*node*/,
-                                        const Header * /*req*/) const {
-    return 0;
+quint64 StreamPacketParser::unknownCommandCount() const {
+    return _unknownCommandCount;
 }
 
 bool StreamPacketParser::parse(const StreamPacket &pkt, QSharedPointer<PKG::AbstractData> &out) {
